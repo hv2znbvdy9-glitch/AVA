@@ -1,0 +1,31 @@
+name: AVA Integration Core
+on:
+  workflow_dispatch:
+  push:
+    paths: ['ava/integration_core.py', 'ava/g15_core.py', 'ava/ave_integrity.py', 'ava/crypto_core.py', 'tests/test_integration_core.py', '.github/workflows/ava-integration-core.yml']
+  pull_request:
+    paths: ['ava/integration_core.py', 'ava/g15_core.py', 'ava/ave_integrity.py', 'ava/crypto_core.py', 'tests/test_integration_core.py', '.github/workflows/ava-integration-core.yml']
+permissions:
+  contents: read
+jobs:
+  selftest:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install cryptography==46.0.4
+      - run: python -m unittest discover -s tests -p test_integration_core.py -v
+      - run: python -m ava.integration_core evidence-run
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ava-integration-${{ matrix.os }}
+          path: evidence-run/
