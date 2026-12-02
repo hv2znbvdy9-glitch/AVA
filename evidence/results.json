@@ -1,0 +1,37 @@
+{
+  "Q": [
+    [
+      53,
+      74
+    ],
+    [
+      111,
+      164
+    ]
+  ],
+  "checks": {
+    "AVA": true,
+    "AVE": true,
+    "CRYPTO": true,
+    "G15": true,
+    "ciphertext_tamper": true,
+    "tag_tamper": true,
+    "wrong_key": true,
+    "wrong_nonce": true
+  },
+  "data_bytes": 45,
+  "passed": 8,
+  "project": "AVA-01610-15769",
+  "scope": "synthetic selftest",
+  "sha256": "2eeb746c0e17066d7af6130e43f03e01ffc2c476657d2f486261c60940ffa660",
+  "total": 8,
+  "version": "1.0",
+  "y": [
+    [
+      199
+    ],
+    [
+      435
+    ]
+  ]
+}
