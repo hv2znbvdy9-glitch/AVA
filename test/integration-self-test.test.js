@@ -22,6 +22,8 @@ for (const command of ['--integration-self-test', 'integration-self-test']) {
 	assert.strictEqual(cli.status, 0, cli.stderr);
 	assert.match(cli.stdout, /AVE SHA256 = 2eeb746c0e17066d7af6130e43f03e01ffc2c476657d2f486261c60940ffa660/);
 	assert.match(cli.stdout, /CRYPTO \[ PASS \]/);
+	assert.match(cli.stdout, /TESTS AVA\/G15\/AVE\/CRYPTO: \(True, True, True, True\)/);
+	assert.match(cli.stdout, /SELFTEST 100 %/);
 	assert.match(cli.stdout, /PASS 4\/4/);
 }
 
@@ -34,6 +36,7 @@ const failingCli = spawnSync(process.execPath, ['-e', `
 `], {encoding: 'utf8'});
 assert.strictEqual(failingCli.status, 1, failingCli.stderr);
 assert.match(failingCli.stdout, /AVE \[ FAIL \]/);
+assert.match(failingCli.stdout, /SELFTEST 75 %/);
 assert.match(failingCli.stdout, /\nFAIL\n/);
 
 console.log('integration self-test passed');

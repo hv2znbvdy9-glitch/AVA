@@ -46,10 +46,14 @@ if (args.includes('--integration-self-test') || args[0] === 'integration-self-te
 	console.log(`CRYPTO Nonce = ${result.nonce}`);
 	console.log(`CRYPTO C = ${result.ciphertext}`);
 	console.log(`CRYPTO Tag = ${result.tag}`);
+	console.log(`TESTS AVA/G15/AVE/CRYPTO: (${Object.values(result.checks).map((passed) => passed ? 'True' : 'False').join(', ')})`);
 	console.log('AVA INTEGRATION CORE v1.0');
+	console.log('========================');
 	for (const [name, passed] of Object.entries(result.checks)) {
 		console.log(`${name} [ ${passed ? 'PASS' : 'FAIL'} ]`);
 	}
+	console.log('========================');
+	console.log(`SELFTEST ${Object.values(result.checks).filter(Boolean).length * 25} %`);
 	console.log(result.passed ? 'PASS 4/4' : 'FAIL');
 	process.exit(result.passed ? 0 : 1);
 }

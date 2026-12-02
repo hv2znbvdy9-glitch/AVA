@@ -32,7 +32,8 @@ function runIntegrationSelfTest() {
 	const hash = (input) => crypto.createHash('sha256').update(input).digest();
 	const h1 = hash(Buffer.concat([Buffer.alloc(32), Buffer.from('AVA-01610-15769')]));
 	const digest = hash(Buffer.concat([h1, data]));
-	const alteredDigest = hash(Buffer.concat([h1, data, Buffer.from('!')]));
+	const alteredDigests = ['!', 'X'].map((suffix) =>
+		hash(Buffer.concat([h1, data, Buffer.from(suffix)])));
 	const key = crypto.randomBytes(32);
 	const nonce = crypto.randomBytes(12);
 	const cipher = crypto.createCipheriv('aes-256-gcm', key, nonce);
@@ -44,7 +45,7 @@ function runIntegrationSelfTest() {
 	const checks = {
 		AVA: equal(y, [[199], [435]]),
 		G15: equal(Q, P) && equal(Q, [[53, 74], [111, 164]]),
-		AVE: digest.toString('hex') === EXPECTED_HASH && !digest.equals(alteredDigest),
+		AVE: digest.toString('hex') === EXPECTED_HASH && alteredDigests.every((value) => !digest.equals(value)),
 		CRYPTO: plaintext.equals(data),
 	};
 	return {
