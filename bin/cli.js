@@ -10,6 +10,7 @@ const {neuronModelReport} = require('../src/neuron-model');
 const {githubProfileReport} = require('../src/github-profile-report');
 const {avatar01610Report} = require('../src/avatar-01610');
 const {simulate} = require('../src/neuron/hodgkin-huxley');
+const {runIntegrationSelfTest} = require('../src/integration-self-test');
 
 const args = process.argv.slice(2);
 const githubProfileFlags = ['--github-profile-report', '--profile-report'];
@@ -35,6 +36,22 @@ function printNeuronSimulation() {
 		peakVoltageMv: Number(peakVoltageMv.toFixed(6)),
 		spiked: peakVoltageMv > 0,
 	}, null, 2));
+}
+
+if (args.includes('--integration-self-test') || args[0] === 'integration-self-test') {
+	const result = runIntegrationSelfTest();
+	console.log(`AVA = ${JSON.stringify(result.y)}`);
+	console.log(`G15 = ${JSON.stringify(result.Q)}`);
+	console.log(`AVE SHA256 = ${result.digest}`);
+	console.log(`CRYPTO Nonce = ${result.nonce}`);
+	console.log(`CRYPTO C = ${result.ciphertext}`);
+	console.log(`CRYPTO Tag = ${result.tag}`);
+	console.log('AVA INTEGRATION CORE v1.0');
+	for (const [name, passed] of Object.entries(result.checks)) {
+		console.log(`${name} [ ${passed ? 'PASS' : 'FAIL'} ]`);
+	}
+	console.log(result.passed ? 'PASS 4/4' : 'FAIL');
+	process.exit(result.passed ? 0 : 1);
 }
 
 if (args.includes('--color')) {
@@ -88,6 +105,7 @@ if (args.length === 0) {
 	console.error('       ava --neuron-model');
 	console.error('       ava --neuron-sim');
 	console.error('       ava --avatar-01610');
+	console.error('       ava --integration-self-test');
 	console.error('       ava --github-profile-report');
 	console.error('       ava --profile-report');
 	console.error('Example: ava "echo hello"');

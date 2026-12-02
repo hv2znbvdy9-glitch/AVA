@@ -41,6 +41,7 @@ const {
 const {AVA_RADIO_PROFILE} = require('./voice/config');
 const {processAudio} = require('./voice/engine');
 const {MAX_TARGET_NODES, simulateScale} = require('./scale-lab');
+const {runIntegrationSelfTest} = require('./integration-self-test');
 
 module.exports = {
 	run,
@@ -85,4 +86,5 @@ module.exports = {
 	processAudio,
 	MAX_TARGET_NODES,
 	simulateScale,
+	runIntegrationSelfTest,
 };

@@ -36,6 +36,18 @@ npm run neuron:sim
 node bin/cli.js --avatar-01610
 ```
 
+```bash
+node bin/cli.js --integration-self-test
+```
+
+The integration self-test checks the AVA matrix calculation, the equivalent
+G15 matrix expression, the expected chained SHA-256 digest, and an AES-256-GCM
+encryption/decryption round trip using Node.js built-in cryptography. It exits
+nonzero on failure. The nonce, key, and ciphertext are freshly generated each
+run; the temporary key is not retained, so the printed ciphertext is only a
+self-test artifact, not recoverable encrypted storage. The digest check is
+not an authenticated integrity mechanism.
+
 ### As a library
 
 ```js
