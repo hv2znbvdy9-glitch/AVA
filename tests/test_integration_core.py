@@ -46,3 +46,47 @@ class IntegrationTests(unittest.TestCase):
     def test_invalid_key(self):
         with self.assertRaises(ValueError):
             encrypt(bytes(16), b'data')
+
+
+class VerificationTests(unittest.TestCase):
+    def test_aes256_gcm_known_answer(self):
+        from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+        # Public all-zero test fixture, never a production key or nonce.
+        key, nonce, data = bytes(32), bytes(12), bytes(16)
+        expected = bytes.fromhex('cea7403d4d606b6e074ec5d3baf39d18d0d1c8a799996bf0265b98b5d48ab919')
+        self.assertEqual(AESGCM(key).encrypt(nonce, data, None), expected)
+        self.assertEqual(decrypt(key, nonce, expected), data)
+
+    def test_serialization_reference(self):
+        from ava.ave_integrity import serialize
+        self.assertEqual(serialize({'Q': ((53, 74), (111, 164)), 'AVA': ((199,), (435,))}),
+                         b'{"AVA":[[199],[435]],"Q":[[53,74],[111,164]]}')
+        with self.assertRaises(ValueError):
+            serialize({'value': float('nan')})
+
+    def test_sha256_known_answer(self):
+        import hashlib
+        self.assertEqual(hashlib.sha256(b'abc').hexdigest(),
+                         'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad')
+
+    def test_truncated_ciphertext(self):
+        from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+        key = AESGCM.generate_key(bit_length=256)
+        nonce, sealed = encrypt(key, b'data')
+        with self.assertRaises(InvalidTag):
+            decrypt(key, nonce, sealed[:-1])
+
+    def test_invalid_nonce_length(self):
+        with self.assertRaises(ValueError):
+            decrypt(bytes(32), bytes(11), bytes(16))
+
+    def test_matrix_polynomial_seeded(self):
+        import random
+        rng = random.Random(1610)
+        for n in (1, 2, 3, 4):
+            for _ in range(25):
+                a = tuple(tuple(rng.randint(-9, 9) for _ in range(n)) for _ in range(n))
+                x = tuple((rng.randint(-9, 9),) for _ in range(n))
+                y, q, p = calculate(a, x)
+                self.assertEqual(q, p)
+                self.assertEqual(y, tuple((v[0]-2*w[0],) for v, w in zip(mm(q, x), x)))
