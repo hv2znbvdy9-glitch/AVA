@@ -1,0 +1,7 @@
+build*/
+certs/
+*.key
+*.csr
+*.srl
+token.txt
+__pycache__/
