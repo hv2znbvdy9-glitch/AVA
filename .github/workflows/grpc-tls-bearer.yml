@@ -1,0 +1,61 @@
+name: TLS/Bearer gRPC example
+
+on:
+  push:
+    branches: [main, 'test/grpc-tls-bearer-*']
+    paths:
+      - 'examples/grpc-tls-bearer/**'
+      - '.github/workflows/grpc-tls-bearer.yml'
+  pull_request:
+    branches: [main]
+    paths:
+      - 'examples/grpc-tls-bearer/**'
+      - '.github/workflows/grpc-tls-bearer.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tls-bearer-${{ github.head_ref || github.ref_name }}
+  cancel-in-progress: true
+
+jobs:
+  build-and-test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Check out source
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes --no-install-recommends \
+            build-essential cmake ninja-build libssl-dev libgrpc++-dev \
+            libprotobuf-dev protobuf-compiler protobuf-compiler-grpc \
+            openssl python3 pkg-config
+
+      - name: Record toolchain versions
+        run: |
+          c++ --version
+          cmake --version
+          protoc --version
+          openssl version
+          python3 --version
+          pkg-config --modversion grpc++ protobuf openssl
+          dpkg-query -W libgrpc++-dev libprotobuf-dev libssl-dev protobuf-compiler-grpc
+
+      - name: Configure with required TLS integration tests
+        run: >-
+          cmake -S examples/grpc-tls-bearer -B build/grpc-tls-bearer -G Ninja
+          -DCMAKE_BUILD_TYPE=RelWithDebInfo
+          -DAVA_REQUIRE_INTEGRATION_TESTS=ON
+
+      - name: Build server and test client
+        run: cmake --build build/grpc-tls-bearer --parallel 2
+
+      - name: Run unit and TLS integration tests
+        run: ctest --test-dir build/grpc-tls-bearer --no-tests=error --verbose
