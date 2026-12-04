@@ -148,5 +148,60 @@ test('calculateScore throws for non-array argument', () => {
 	assert.throws(() => calculateScore(null), {message: 'signals must be a non-empty array'});
 });
 
+test('clampScore and classifyState reject non-finite or coerced input', () => {
+	for (const value of [NaN, Infinity, -Infinity, '3', null, undefined, true, {}, [], 3n]) {
+		assert.throws(() => clampScore(value), /score must be a finite number/);
+		assert.throws(() => classifyState(value), /score must be a finite number/);
+	}
+});
+
+test('calculateScore rejects invalid signal records including sparse entries', () => {
+	for (const signal of [null, undefined, 3, '3', [], () => 3]) {
+		assert.throws(() => calculateScore([signal]), /each signal must be an object/);
+	}
+	assert.throws(() => calculateScore(new Array(1)), /each signal must be an object/);
+});
+
+test('calculateScore rejects missing, non-numeric and non-finite values', () => {
+	for (const value of [undefined, NaN, Infinity, -Infinity, '3', null, true, {}, 3n]) {
+		assert.throws(() => calculateScore([{value}]), /signal value must be a finite number/);
+	}
+});
+
+test('calculateScore rejects negative, non-numeric and non-finite weights', () => {
+	for (const weight of [-1, NaN, Infinity, -Infinity, '2', null, false, {}, 1n]) {
+		assert.throws(() => calculateScore([{value: 1, weight}]), /signal weight must be a finite non-negative number/);
+	}
+});
+
+test('negative weights cannot invert adverse signals into OPTIMAL', () => {
+	assert.throws(() => calculateScore([
+		{value: -3, weight: -2}, {value: 3, weight: 3},
+	]), /signal weight must be a finite non-negative number/);
+});
+
+test('calculateScore rejects all-zero weights instead of returning NaN', () => {
+	assert.throws(() => calculateScore([{value: 3, weight: 0}]), /total signal weight must be positive/);
+	assert.throws(() => calculateScore([{value: 3, weight: 0}, {value: -3, weight: 0}]), /total signal weight must be positive/);
+});
+
+test('zero-weight signals do not affect a valid weighted average', () => {
+	assert.strictEqual(calculateScore([{value: -100, weight: 0}, {value: 2, weight: 0.5}]), 2);
+});
+
+test('zero weight does not hide an invalid signal', () => {
+	assert.throws(() => calculateScore([{value: NaN, weight: 0}, {value: 2}]), /signal value must be a finite number/);
+});
+
+test('calculateScore rejects weighted-product overflow', () => {
+	assert.throws(() => calculateScore([{value: Number.MAX_VALUE, weight: 2}]), /signal aggregation overflow/);
+});
+
+test('calculateScore rejects accumulator overflow', () => {
+	assert.throws(() => calculateScore([{value: Number.MAX_VALUE}, {value: Number.MAX_VALUE}]), /signal aggregation overflow/);
+	assert.throws(() => calculateScore([{value: 0, weight: Number.MAX_VALUE}, {value: 0, weight: Number.MAX_VALUE}]), /signal aggregation overflow/);
+});
+
 console.log(`\n${passed} passing, ${failed} failing`);
 process.exit(failed > 0 ? 1 : 0);
+
