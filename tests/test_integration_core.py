@@ -76,6 +76,36 @@ class VerificationTests(unittest.TestCase):
         with self.assertRaises(InvalidTag):
             decrypt(key, nonce, sealed[:-1])
 
+    def test_modified_ciphertext(self):
+        key = bytes(32)
+        nonce, sealed = encrypt(key, b'data')
+        modified = bytearray(sealed)
+        modified[0] ^= 1
+        with self.assertRaises(InvalidTag):
+            decrypt(key, nonce, bytes(modified))
+
+    def test_modified_authentication_tag(self):
+        key = bytes(32)
+        nonce, sealed = encrypt(key, b'data')
+        modified = bytearray(sealed)
+        modified[-1] ^= 1
+        with self.assertRaises(InvalidTag):
+            decrypt(key, nonce, bytes(modified))
+
+    def test_modified_nonce(self):
+        key = bytes(32)
+        nonce, sealed = encrypt(key, b'data')
+        modified_nonce = bytearray(nonce)
+        modified_nonce[0] ^= 1
+        with self.assertRaises(InvalidTag):
+            decrypt(key, bytes(modified_nonce), sealed)
+
+    def test_wrong_decryption_key(self):
+        key = bytes(32)
+        nonce, sealed = encrypt(key, b'data')
+        with self.assertRaises(InvalidTag):
+            decrypt(bytes([1]) * 32, nonce, sealed)
+
     def test_invalid_nonce_length(self):
         with self.assertRaises(ValueError):
             decrypt(bytes(32), bytes(11), bytes(16))
