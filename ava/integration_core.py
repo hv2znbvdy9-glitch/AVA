@@ -18,9 +18,9 @@ def flip(data, index=0):
     return bytes(out)
 
 
-def rejected(key, nonce, sealed):
+def rejected(key, nonce, sealed, aad=None):
     try:
-        decrypt(key, nonce, sealed)
+        decrypt(key, nonce, sealed, aad)
     except InvalidTag:
         return True
     return False
@@ -32,14 +32,16 @@ def selftest():
     h1 = chain_hash(bytes(32), b'AVA-01610-15769')
     h2 = chain_hash(h1, data)
     key = AESGCM.generate_key(bit_length=256)
-    nonce, sealed = encrypt(key, data)
+    aad = b'AVA-01610-15769'
+    nonce, sealed = encrypt(key, data, aad)
     checks = {
         'AVA': y == ((199,), (435,)),
         'G15': q == p == ((53, 74), (111, 164)),
         'AVE': h2.hex() == REFERENCE and chain_hash(h1, data+b'!') != h2,
-        'CRYPTO': decrypt(key, nonce, sealed) == data,
+        'CRYPTO': decrypt(key, nonce, sealed, aad) == data,
         'ciphertext_tamper': rejected(key, nonce, flip(sealed)),
         'tag_tamper': rejected(key, nonce, flip(sealed, -1)),
+        'wrong_aad': rejected(key, nonce, sealed, b'wrong context'),
         'wrong_nonce': rejected(key, flip(nonce), sealed),
         'wrong_key': rejected(flip(key), nonce, sealed),
     }

@@ -12,6 +12,8 @@ class IntegrationTests(unittest.TestCase):
         for name, result in report['checks'].items():
             with self.subTest(name=name):
                 self.assertTrue(result)
+        self.assertIn('wrong_aad', report['checks'])
+        self.assertEqual(report['total'], 9)
         self.assertEqual(report['sha256'], REFERENCE)
         self.assertEqual(report['data_bytes'], 45)
 
