@@ -10,6 +10,7 @@ const {neuronModelReport} = require('../src/neuron-model');
 const {githubProfileReport} = require('../src/github-profile-report');
 const {avatar01610Report} = require('../src/avatar-01610');
 const {simulate} = require('../src/neuron/hodgkin-huxley');
+const {AVA_G15_MATRIX_CORE_REPORT, runG15MatrixCore} = require('../src/ava-g15-matrix-core');
 
 const args = process.argv.slice(2);
 const githubProfileFlags = ['--github-profile-report', '--profile-report'];
@@ -74,6 +75,16 @@ if (args.includes('--avatar-01610')) {
 	process.exit(0);
 }
 
+if (args.includes('--g15-matrix-core')) {
+	console.log(AVA_G15_MATRIX_CORE_REPORT);
+	process.exit(0);
+}
+
+if (args.includes('--g15-matrix-core-json')) {
+	console.log(JSON.stringify(runG15MatrixCore(), null, 2));
+	process.exit(0);
+}
+
 if (wantsGithubProfileReport) {
 	console.log(githubProfileReport());
 	process.exit(0);
@@ -88,6 +99,8 @@ if (args.length === 0) {
 	console.error('       ava --neuron-model');
 	console.error('       ava --neuron-sim');
 	console.error('       ava --avatar-01610');
+	console.error('       ava --g15-matrix-core');
+	console.error('       ava --g15-matrix-core-json');
 	console.error('       ava --github-profile-report');
 	console.error('       ava --profile-report');
 	console.error('Example: ava "echo hello"');
