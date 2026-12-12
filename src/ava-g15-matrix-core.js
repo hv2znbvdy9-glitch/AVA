@@ -305,4 +305,11 @@ module.exports = {
 	compareSyntheticSignals,
 	sha256,
 	runG15MatrixCore,
+	matrixPolynomial: g15Polynomial,
+	matrixInverse: inverseMatrix,
+	calculateCommutator: commutator,
+	weightDerivative: adaptiveWeightDerivative,
+	simulateAdaptiveWeights: simulateWeightRegulation,
+	syntheticSignalComparison: compareSyntheticSignals,
+	sha256Checksum: sha256,
 };

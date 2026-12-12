@@ -85,6 +85,11 @@ if (args.includes('--g15-matrix-core-json')) {
 	process.exit(0);
 }
 
+if (args.includes('--g15') || args[0] === 'g15-matrix-core') {
+	console.log(args.includes('--g15') ? JSON.stringify(runG15MatrixCore(), null, 2) : AVA_G15_MATRIX_CORE_REPORT);
+	process.exit(0);
+}
+
 if (wantsGithubProfileReport) {
 	console.log(githubProfileReport());
 	process.exit(0);
