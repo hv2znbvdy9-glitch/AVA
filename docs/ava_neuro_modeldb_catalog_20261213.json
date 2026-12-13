@@ -1,0 +1,248 @@
+{
+  "schema_version": 1,
+  "scope": "curated architecture; no extracted call graph or biological connectivity",
+  "nodes": [
+    {
+      "id": "ava",
+      "label": "AVA",
+      "type": "module",
+      "status": "design"
+    },
+    {
+      "id": "neuro",
+      "label": "NEURO",
+      "type": "module",
+      "status": "design"
+    },
+    {
+      "id": "hh",
+      "label": "AVA HH-3",
+      "type": "model",
+      "status": "local_tests_passed"
+    },
+    {
+      "id": "hay",
+      "label": "ModelDB 139653",
+      "type": "model",
+      "status": "not_run"
+    },
+    {
+      "id": "paper",
+      "label": "Hay et al. 2011",
+      "type": "source",
+      "status": "published"
+    },
+    {
+      "id": "params",
+      "label": "HH parameters",
+      "type": "parameter",
+      "status": "implemented"
+    },
+    {
+      "id": "sim",
+      "label": "Simulation",
+      "type": "simulation",
+      "status": "local_tests_passed"
+    },
+    {
+      "id": "control",
+      "label": "control.csv",
+      "type": "dataset",
+      "status": "generated"
+    },
+    {
+      "id": "pulse",
+      "label": "pulse.csv",
+      "type": "dataset",
+      "status": "generated"
+    },
+    {
+      "id": "fine",
+      "label": "pulse_fine.csv",
+      "type": "dataset",
+      "status": "generated"
+    },
+    {
+      "id": "tests",
+      "label": "12 reference checks",
+      "type": "test",
+      "status": "local_tests_passed"
+    },
+    {
+      "id": "report",
+      "label": "results.json",
+      "type": "evidence",
+      "status": "generated"
+    },
+    {
+      "id": "manifest",
+      "label": "SHA256 manifest",
+      "type": "evidence",
+      "status": "generated"
+    },
+    {
+      "id": "graph",
+      "label": "Knowledge graph",
+      "type": "module",
+      "status": "prototype"
+    },
+    {
+      "id": "crypto",
+      "label": "CRYPTO / AVE",
+      "type": "module",
+      "status": "local_tests_passed"
+    },
+    {
+      "id": "sym",
+      "label": "SYMMETRY",
+      "type": "module",
+      "status": "local_tests_passed"
+    },
+    {
+      "id": "math",
+      "label": "MATHEMATICS / G15",
+      "type": "module",
+      "status": "local_tests_passed"
+    }
+  ],
+  "edges": [
+    {
+      "source": "ava",
+      "target": "neuro",
+      "relation": "contains"
+    },
+    {
+      "source": "ava",
+      "target": "graph",
+      "relation": "contains"
+    },
+    {
+      "source": "ava",
+      "target": "crypto",
+      "relation": "contains"
+    },
+    {
+      "source": "ava",
+      "target": "sym",
+      "relation": "contains"
+    },
+    {
+      "source": "ava",
+      "target": "math",
+      "relation": "contains"
+    },
+    {
+      "source": "neuro",
+      "target": "hh",
+      "relation": "uses"
+    },
+    {
+      "source": "neuro",
+      "target": "hay",
+      "relation": "references"
+    },
+    {
+      "source": "hay",
+      "target": "paper",
+      "relation": "documented_by"
+    },
+    {
+      "source": "hh",
+      "target": "params",
+      "relation": "uses"
+    },
+    {
+      "source": "sim",
+      "target": "hh",
+      "relation": "uses"
+    },
+    {
+      "source": "sim",
+      "target": "control",
+      "relation": "produces"
+    },
+    {
+      "source": "sim",
+      "target": "pulse",
+      "relation": "produces"
+    },
+    {
+      "source": "sim",
+      "target": "fine",
+      "relation": "produces"
+    },
+    {
+      "source": "tests",
+      "target": "sim",
+      "relation": "validates"
+    },
+    {
+      "source": "tests",
+      "target": "crypto",
+      "relation": "validates"
+    },
+    {
+      "source": "tests",
+      "target": "sym",
+      "relation": "validates"
+    },
+    {
+      "source": "tests",
+      "target": "math",
+      "relation": "validates"
+    },
+    {
+      "source": "tests",
+      "target": "report",
+      "relation": "produces"
+    },
+    {
+      "source": "manifest",
+      "target": "report",
+      "relation": "hashes"
+    },
+    {
+      "source": "manifest",
+      "target": "control",
+      "relation": "hashes"
+    },
+    {
+      "source": "manifest",
+      "target": "pulse",
+      "relation": "hashes"
+    },
+    {
+      "source": "manifest",
+      "target": "fine",
+      "relation": "hashes"
+    },
+    {
+      "source": "graph",
+      "target": "neuro",
+      "relation": "describes"
+    }
+  ],
+  "models": [
+    {
+      "id": "ava-hh-3",
+      "kind": "synthetic",
+      "status": "local_tests_passed"
+    },
+    {
+      "id": "modeldb-139653",
+      "kind": "published_reference",
+      "status": "not_run",
+      "source": "https://modeldb.science/139653",
+      "code": "https://github.com/ModelDBRepository/139653",
+      "doi": "10.1371/journal.pcbi.1002107"
+    }
+  ],
+  "evidence": {
+    "scope": "separate local package, not GitHub CI",
+    "local_checks_passed": 12,
+    "local_checks_total": 12,
+    "zip_bytes": 186593,
+    "zip_sha256": "8d82eec07aed571361e2299db691ae5c60b654b714e1d724e12a3d96371a8282",
+    "original_model_executed": false
+  }
+}
