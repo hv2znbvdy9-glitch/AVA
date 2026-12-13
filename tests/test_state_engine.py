@@ -1,5 +1,7 @@
 import json
+import hashlib
 import unittest
+from datetime import datetime
 
 from ava.state_engine import State, StateEngine
 
@@ -55,6 +57,41 @@ class StateEngineTests(unittest.TestCase):
         exported = json.loads(self.engine.export_json())
         self.assertEqual(exported["state"], State.VERIFIED.name)
         self.assertEqual(exported["history"], self.engine.history)
+
+    def test_invalid_transition_does_not_change_history(self):
+        before = self.engine.export_json()
+        for invalid in ("TESTING", None, 1):
+            with self.assertRaises(TypeError):
+                self.engine.transition(invalid)
+        self.assertEqual(self.engine.export_json(), before)
+
+    def test_empty_transition_history_and_digest(self):
+        exported = json.loads(self.engine.export_json())
+        self.assertEqual(exported["transitions"], [])
+        encoded = json.dumps(
+            {"history": ["OBSERVED"], "transitions": []},
+            separators=(",", ":"), ensure_ascii=True,
+        )
+        self.assertEqual(exported["hash"], hashlib.sha256(encoded.encode()).hexdigest())
+
+    def test_transition_records_order_timestamps_and_state_chain(self):
+        for state in (State.HYPOTHESIS, State.TESTING, State.REFUTED):
+            self.engine.transition(state)
+        transitions = json.loads(self.engine.export_json())["transitions"]
+        self.assertEqual([(t["from"], t["to"]) for t in transitions], [
+            ("OBSERVED", "HYPOTHESIS"), ("HYPOTHESIS", "TESTING"),
+            ("TESTING", "REFUTED"),
+        ])
+        for item in transitions:
+            self.assertIsNotNone(datetime.fromisoformat(item["timestamp"].replace("Z", "+00:00")).tzinfo)
+        self.assertEqual(self.engine.history, ["OBSERVED", "HYPOTHESIS", "TESTING", "REFUTED"])
+
+    def test_hash_covers_transition_timestamps_and_is_repeatable(self):
+        self.engine.transition(State.TESTING)
+        first = self.engine.get_hash().hexdigest()
+        self.assertEqual(first, self.engine.get_hash().hexdigest())
+        self.engine.transitions[0]["timestamp"] = "2000-01-01T00:00:00.000Z"
+        self.assertNotEqual(first, self.engine.get_hash().hexdigest())
 
 
 if __name__ == "__main__":
