@@ -4,11 +4,17 @@ import unittest
 from datetime import datetime
 
 from ava.state_engine import State, StateEngine
+from ava.g15_core import calculate
+from ava.ave_integrity import serialize
+from ava import StateEngine as ExportedStateEngine
 
 
 class StateEngineTests(unittest.TestCase):
     def setUp(self):
         self.engine = StateEngine()
+
+    def test_package_export(self):
+        self.assertIs(ExportedStateEngine, StateEngine)
 
     def test_1_observed_transition(self):
         self.engine.transition(State.OBSERVED)
@@ -92,6 +98,15 @@ class StateEngineTests(unittest.TestCase):
         self.assertEqual(first, self.engine.get_hash().hexdigest())
         self.engine.transitions[0]["timestamp"] = "2000-01-01T00:00:00.000Z"
         self.assertNotEqual(first, self.engine.get_hash().hexdigest())
+        self.assertEqual(self.engine.get_hash().hexdigest(),
+                         "19a4d420a338a6f5bb982418b4ae22fd1fe64410fdae3f1601a6136501beae3b")
+
+    def test_matrix_reference_and_crypto_serialization(self):
+        _, q, polynomial = calculate(((1, 2), (3, 4)), ((1,), (2,)))
+        self.assertEqual(q, polynomial)
+        self.assertEqual(q, ((53, 74), (111, 164)))
+        self.assertEqual(hashlib.sha256(serialize(q)).hexdigest(),
+                         "e04b1d9de3578d93e71284cd0aca924777aa35c459c2dc30b2c4b08567138238")
 
 
 if __name__ == "__main__":

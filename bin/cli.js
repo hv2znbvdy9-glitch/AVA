@@ -11,12 +11,25 @@ const {githubProfileReport} = require('../src/github-profile-report');
 const {avatar01610Report} = require('../src/avatar-01610');
 const {simulate} = require('../src/neuron/hodgkin-huxley');
 const {AVA_G15_MATRIX_CORE_REPORT, runG15MatrixCore} = require('../src/ava-g15-matrix-core');
+const {StateEngine} = require('../src/state_engine');
 
 const args = process.argv.slice(2);
 const githubProfileFlags = ['--github-profile-report', '--profile-report'];
 const githubProfileCommands = ['github-profile-report', 'profile-report'];
 const wantsGithubProfileReport = githubProfileFlags.some((flag) => args.includes(flag));
 const githubProfileCommand = githubProfileCommands.includes(args[0]);
+
+if (args[0] === '--state-engine') {
+	const engine = new StateEngine();
+	try {
+		for (const state of args.slice(1)) engine.transition(state);
+		console.log(engine.export_json());
+	} catch (error) {
+		console.error(error.message);
+		process.exitCode = 1;
+	}
+	return;
+}
 
 function printNeuronSimulation() {
 	const durationMs = 30;
@@ -106,6 +119,7 @@ if (args.length === 0) {
 	console.error('       ava --avatar-01610');
 	console.error('       ava --g15-matrix-core');
 	console.error('       ava --g15-matrix-core-json');
+	console.error('       ava --state-engine [STATE ...]');
 	console.error('       ava --github-profile-report');
 	console.error('       ava --profile-report');
 	console.error('Example: ava "echo hello"');
