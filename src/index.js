@@ -11,6 +11,7 @@ const {
 	REPAIR_WINDOWS_SYSTEM_FILES_REFERENCES,
 } = require('./repair-windows-system-files');
 const {STATE_LABELS, clampScore, classifyState, calculateScore} = require('./state');
+const {State, StateEngine} = require('./state_engine');
 const {
 	neuronModelReport,
 	neuronModelData,
@@ -85,6 +86,8 @@ module.exports = {
 	clampScore,
 	classifyState,
 	calculateScore,
+	State,
+	StateEngine,
 	neuronModelReport,
 	neuronModelData,
 	NEURON_MODEL_REPORT,
