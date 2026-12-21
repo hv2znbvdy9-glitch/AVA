@@ -1,5 +1,11 @@
 name: AVA Interconnect focused tests
 on:
+  push:
+    branches:
+      - ava/interconnect-live-01610
+    paths:
+      - 'examples/interconnect-live/**'
+      - '.github/workflows/interconnect-live.yml'
   pull_request:
     paths:
       - 'examples/interconnect-live/**'
