@@ -49,6 +49,51 @@ assert.strictEqual(snapshot.mode, 'LOCAL_DEFENSIVE_READ_ONLY');
 assert.strictEqual(analysis.principles, 'LOCAL / DEFENSIVE / READ-ONLY / NO AUTO-SPREAD');
 });
 
+test('runSafeLocalNode should save and display locally collected security status', () => {
+const root = makeTempRoot();
+const collectedAt = new Date('2026-12-21T15:00:00.000Z');
+const result = runSafeLocalNode({
+root,
+now: () => collectedAt,
+securityStatusProvider: () => ({
+source: 'test local provider',
+defender: {status: 'enabled', real_time_protection_enabled: true},
+firewall: {status: 'available', profiles: [{Name: 'Domain', Enabled: true}]},
+}),
+});
+const portal = fs.readFileSync(result.paths.portalHtml, 'utf8');
+
+assert.strictEqual(result.snapshot.security_status_collected_at, collectedAt.toISOString());
+assert.strictEqual(result.snapshot.security_status_source, 'test local provider');
+assert.strictEqual(result.snapshot.defender.status, 'enabled');
+assert.strictEqual(result.snapshot.firewall.profiles[0].Enabled, true);
+assert.ok(portal.includes('Lokaler Live-Sicherheitsstatus'));
+assert.ok(portal.includes('test local provider'));
+assert.ok(portal.includes('2026-12-21T15:00:00.000Z'));
+});
+
+test('runSafeLocalNode should report unknown status when Windows queries are unavailable', () => {
+const root = makeTempRoot();
+const result = runSafeLocalNode({root, platform: 'linux'});
+
+assert.strictEqual(result.snapshot.defender.status, 'unknown');
+assert.strictEqual(result.snapshot.firewall.status, 'unknown');
+assert.strictEqual(result.snapshot.security_status_source, 'not collected');
+});
+
+test('runSafeLocalNode should use unknown status when a provider fails', () => {
+const root = makeTempRoot();
+const result = runSafeLocalNode({
+root,
+securityStatusProvider: () => {
+throw new Error('provider failure');
+},
+});
+
+assert.strictEqual(result.snapshot.defender.status, 'unknown');
+assert.strictEqual(result.snapshot.firewall.status, 'unknown');
+});
+
 test('runSafeLocalNode should append tangle entries with a hash chain', () => {
 const root = makeTempRoot();
 const first = runSafeLocalNode({root});

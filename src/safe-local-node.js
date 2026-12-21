@@ -1,6 +1,7 @@
 'use strict';
 
 const crypto = require('crypto');
+const {execFileSync} = require('child_process');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
@@ -82,22 +83,85 @@ reason: `Network interface metadata unavailable: ${error.message}`,
 }
 }
 
-function buildSnapshot(nowProvider) {
-const cpus = os.cpus();
-
+function unknownSecurityStatus(reason) {
 return {
-time: toIso(nowProvider),
-computer: os.hostname(),
-user: os.userInfo().username,
-mode: 'LOCAL_DEFENSIVE_READ_ONLY',
+source: 'not collected',
 defender: {
 status: 'unknown',
-reason: 'Windows Defender status is not collected by this Node.js safe local mode.',
+reason,
 },
 firewall: {
 status: 'unknown',
-reason: 'Firewall profile status is not collected by this Node.js safe local mode.',
+reason,
 },
+};
+}
+
+function collectWindowsSecurityStatus() {
+const script = [
+"$defender = try {",
+"$s = Get-MpComputerStatus -ErrorAction Stop",
+"[ordered]@{ status = if ($null -eq $s.RealTimeProtectionEnabled) { 'unknown' } elseif ($s.RealTimeProtectionEnabled) { 'enabled' } else { 'disabled' }; real_time_protection_enabled = if ($null -eq $s.RealTimeProtectionEnabled) { $null } else { [bool]$s.RealTimeProtectionEnabled }; antivirus_enabled = if ($null -eq $s.AntivirusEnabled) { $null } else { [bool]$s.AntivirusEnabled }; signatures_last_updated = if ($s.AntivirusSignatureLastUpdated) { $s.AntivirusSignatureLastUpdated.ToString('o') } else { $null } }",
+"} catch { [ordered]@{ status = 'unknown'; reason = 'Defender status query failed.' } }",
+"$firewall = try {",
+"$profiles = @(Get-NetFirewallProfile -ErrorAction Stop | Select-Object Name, Enabled, DefaultInboundAction, DefaultOutboundAction)",
+"[ordered]@{ status = if ($profiles.Count -gt 0) { 'available' } else { 'unknown' }; profiles = $profiles }",
+"} catch { [ordered]@{ status = 'unknown'; reason = 'Firewall status query failed.' } }",
+"[ordered]@{ defender = $defender; firewall = $firewall } | ConvertTo-Json -Depth 6 -Compress",
+].join('; ');
+
+try {
+const output = execFileSync('powershell.exe', [
+'-NoProfile',
+'-NonInteractive',
+'-Command',
+script,
+], {
+encoding: 'utf8',
+timeout: 5000,
+maxBuffer: 64 * 1024,
+windowsHide: true,
+});
+const status = JSON.parse(output);
+return {
+source: 'Windows PowerShell read-only local query',
+defender: status.defender,
+firewall: status.firewall,
+};
+} catch {
+return unknownSecurityStatus('Windows security status query unavailable.');
+}
+}
+
+function getSecurityStatus(provider, platform) {
+if (typeof provider === 'function') {
+try {
+return provider();
+} catch {
+return unknownSecurityStatus('Injected security status provider failed.');
+}
+}
+
+if (platform === 'win32') {
+return collectWindowsSecurityStatus();
+}
+
+return unknownSecurityStatus('Windows Defender and firewall status are only queried on Windows.');
+}
+
+function buildSnapshot(nowProvider, options = {}) {
+const cpus = os.cpus();
+const securityStatus = getSecurityStatus(options.securityStatusProvider, options.platform || process.platform);
+
+return {
+time: toIso(nowProvider),
+security_status_collected_at: toIso(nowProvider),
+security_status_source: securityStatus.source || 'unknown source',
+computer: os.hostname(),
+user: os.userInfo().username,
+mode: 'LOCAL_DEFENSIVE_READ_ONLY',
+defender: securityStatus.defender || {status: 'unknown', reason: 'No Defender data returned.'},
+firewall: securityStatus.firewall || {status: 'unknown', reason: 'No firewall data returned.'},
 system: {
 platform: process.platform,
 release: os.release(),
@@ -200,6 +264,8 @@ const alertRows = analysis.alerts.length === 0 ?
 analysis.alerts.map((alert) => `<tr><td>${htmlEncode(alert.severity)}</td><td>${htmlEncode(alert.title)}</td><td>${htmlEncode(alert.message)}</td><td>${htmlEncode(alert.score)}</td><td>${htmlEncode(alert.time)}</td></tr>`).join('\n');
 const interfaceRows = toRows(snapshot.network.interfaces.slice(0, 100), ['name', 'family', 'address', 'netmask', 'mac', 'internal', 'cidr'], 7);
 const processRows = toRows(snapshot.processes.slice(0, 100), ['title', 'pid', 'ppid', 'execPath', 'argv'], 5);
+const defenderStatus = htmlEncode(JSON.stringify(snapshot.defender, null, 2));
+const firewallStatus = htmlEncode(JSON.stringify(snapshot.firewall, null, 2));
 
 return `<!doctype html>
 <html lang="de">
@@ -222,6 +288,7 @@ th{color:#22a7ff}
 <div class="card"><b>AVA 3.14 SAFE LOCAL NODE</b> · LOCAL / DEFENSIVE / READ-ONLY</div>
 <div class="card"><div class="big status-${health}">${health}</div><div>Score: ${analysis.score} · Alerts: ${analysis.alert_count}</div></div>
 <div class="card"><b>Kernsatz:</b> ${htmlEncode(analysis.core_sentence)}</div>
+<div class="card"><h2>Lokaler Live-Sicherheitsstatus</h2><div>Erhoben: ${htmlEncode(snapshot.security_status_collected_at)} · Quelle: ${htmlEncode(snapshot.security_status_source)}</div><h3>Defender</h3><pre>${defenderStatus}</pre><h3>Firewall</h3><pre>${firewallStatus}</pre></div>
 <div class="card"><b>Tangle Last Hash:</b><div class="hash">${htmlEncode(tangleState.last_hash || 'N/A')}</div></div>
 <div class="card"><h2>Alerts</h2><table><tbody><tr><th>Severity</th><th>Title</th><th>Message</th><th>Score</th><th>Time</th></tr>
 ${alertRows}
@@ -285,7 +352,7 @@ baselinePath: path.join(stateDir, 'baseline.json'),
 portalHtml: path.join(portalDir, 'index.html'),
 };
 
-const snapshot = buildSnapshot(nowProvider);
+const snapshot = buildSnapshot(nowProvider, options);
 const baseline = loadBaseline(paths.baselinePath);
 const analysis = buildAnalysis(snapshot, baseline, nowProvider);
 
