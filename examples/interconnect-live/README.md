@@ -50,3 +50,16 @@ py -3 -m unittest discover -s examples/interconnect-live -p test_server.py -v
 ```
 Tests use temporary databases and loopback only; no external API or Windows
 security queries. CI tests the isolated prototype, not a deployed service.
+
+## Persistent Kugel registry
+
+Use the dashboard's Kugel-Daten form to update an existing serial. The local
+POST /api/kugel accepts JSON such as
+`{"serial":"01610-0001","patch":{"description":"test"},"target":"01610-0002"}`
+with the same-origin JSON protections and X-AVA-Local header. The optional target
+must already exist and differ from the source. Top-level fields are merged
+(last write wins per field); links are deduplicated. Patch and optional link
+are committed together as a single hash-chained event. The registry is rebuilt
+from SQLite after restart, and connected dashboards refresh through SSE. Manual
+patches are descriptive user input, not verified execution or security status.
+No WebSocket or Socket.IO dependency is required.
