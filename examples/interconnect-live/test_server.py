@@ -68,6 +68,11 @@ class InterconnectTests(unittest.TestCase):
                 self.assertEqual(response.status,201)
             with urllib.request.urlopen(base+"/api/state",timeout=3) as response:
                 self.assertEqual(json.load(response)["cards"][0]["data"]["text"],"hello")
+            with urllib.request.urlopen(base+"/status",timeout=3) as response:
+                status = json.load(response)
+                self.assertTrue(status["integrity"]["valid"])
+                self.assertEqual(status["status"][0]["sn"], "A")
+                self.assertEqual(status["status"][0]["linkCount"], 0)
             with urllib.request.urlopen(base+"/events",timeout=3) as response:
                 self.assertTrue(response.readline().startswith(b"data: "))
             forbidden=urllib.request.Request(base+"/api/note",data=b'{}',headers={"Content-Type":"application/json","Origin":"https://example.org","X-AVA-Local":"1"})
