@@ -239,6 +239,14 @@ def handler(store, role):
             path = urlsplit(self.path).path
             if path == "/health":
                 return self.send_data(200, {"service": role, "timestamp": utc(), "integrity": store.verify()})
+            if role == "dashboard" and path == "/status":
+                snap = store.snapshot()
+                return self.send_data(200 if snap["integrity"]["valid"] else 503, {
+                    "timestamp": utc(), "integrity": snap["integrity"],
+                    "revision": snap["revision"],
+                    "status": [{"sn": k["serial"], "name": k["name"],
+                                "dataKeys": sorted(k["data"]), "linkCount": len(k["links"])}
+                               for k in snap["kugeln"]]})
             if role == "dashboard" and path in ("/", "/documents"):
                 return self.send_data(200, HTML, "text/html; charset=utf-8")
             if role == "dashboard" and path == "/app.js":
