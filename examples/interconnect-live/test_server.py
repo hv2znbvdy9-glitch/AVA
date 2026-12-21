@@ -37,6 +37,25 @@ class InterconnectTests(unittest.TestCase):
         with __import__("concurrent.futures", fromlist=["ThreadPoolExecutor"]).ThreadPoolExecutor(max_workers=4) as pool:
             list(pool.map(lambda i:self.store.append("A","note","manual","user",{"i":i}),range(12)))
         self.assertEqual(self.store.verify()["count"],12)
+    def test_kugel_patch_persistence_and_atomic_link(self):
+        for serial, name in (("01610-0001", "AVA"), ("01610-0002", "AVE")):
+            self.store.append(serial, "module", "unknown", "registry", {"module":name})
+        self.store.append("01610-0001", "kugel_update", "manual", "user_input", {"patch":{"alpha":1,"beta":2},"target":"01610-0002"})
+        self.store.append("01610-0001", "kugel_update", "manual", "user_input", {"patch":{"alpha":3},"target":"01610-0002"})
+        snap = Store(self.store.path).snapshot()
+        kugel = next(k for k in snap["kugeln"] if k["serial"] == "01610-0001")
+        self.assertEqual(kugel["name"], "AVA")
+        self.assertEqual(kugel["data"], {"alpha":3,"beta":2})
+        self.assertEqual(kugel["links"], ["01610-0002"])
+        self.assertEqual(snap["integrity"]["count"], 4)
+        with self.assertRaises(ValueError):
+            self.store.append("01610-0001", "kugel_update", "manual", "user_input", {"patch":{"alpha":99},"target":"missing"})
+        with self.assertRaises(ValueError):
+            self.store.append("missing", "kugel_update", "manual", "user_input", {"patch":{"alpha":99}})
+        with self.assertRaises(ValueError):
+            self.store.append("01610-0001", "kugel_update", "manual", "user_input", {"patch":{"__proto__":{}}})
+        self.assertEqual(self.store.verify()["count"], 4)
+
     def test_http_and_sse(self):
         http = ThreadingHTTPServer(("127.0.0.1",0),handler(self.store,"dashboard"))
         http.stop_event = threading.Event()
