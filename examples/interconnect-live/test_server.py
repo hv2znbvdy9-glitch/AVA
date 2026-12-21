@@ -1,0 +1,64 @@
+import json
+import sqlite3
+import tempfile
+import threading
+import unittest
+import urllib.request
+from pathlib import Path
+from http.server import ThreadingHTTPServer
+from server import Store, handler
+
+class InterconnectTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.store = Store(Path(self.tmp.name) / "events.db")
+    def tearDown(self):
+        self.tmp.cleanup()
+    def test_persistence_and_links(self):
+        self.store.append("01610-1", "note", "manual", "user", {"text":"alpha"})
+        self.store.append("01610-2", "note", "manual", "user", {"text":"beta"})
+        self.store.append("01610-1", "link", "manual", "user", {"target":"01610-2"})
+        other = Store(self.store.path)
+        self.assertEqual(other.snapshot()["links"], [("01610-1","01610-2")])
+        self.assertEqual(other.verify()["count"], 3)
+    def test_tampering_stops_writes(self):
+        self.store.append("A", "note", "manual", "user", {"text":"original"})
+        with sqlite3.connect(self.store.path) as db:
+            db.execute("UPDATE events SET payload='{}' WHERE id=1")
+        self.assertFalse(self.store.verify()["valid"])
+        with self.assertRaises(RuntimeError):
+            self.store.append("B","note","manual","user",{})
+    def test_invalid_inputs(self):
+        with self.assertRaises(ValueError):
+            self.store.append("../escape","note","manual","user",{})
+        with self.assertRaises(ValueError):
+            self.store.append("A","link","manual","user",{"target":"B"})
+    def test_concurrent_append(self):
+        with __import__("concurrent.futures", fromlist=["ThreadPoolExecutor"]).ThreadPoolExecutor(max_workers=4) as pool:
+            list(pool.map(lambda i:self.store.append("A","note","manual","user",{"i":i}),range(12)))
+        self.assertEqual(self.store.verify()["count"],12)
+    def test_http_and_sse(self):
+        http = ThreadingHTTPServer(("127.0.0.1",0),handler(self.store,"dashboard"))
+        http.stop_event = threading.Event()
+        th = threading.Thread(target=http.serve_forever,daemon=True)
+        th.start()
+        base = "http://127.0.0.1:"+str(http.server_port)
+        try:
+            req=urllib.request.Request(base+"/api/note",data=b'{"serial":"A","text":"hello"}',headers={"Content-Type":"application/json","X-AVA-Local":"1"})
+            with urllib.request.urlopen(req,timeout=3) as response:
+                self.assertEqual(response.status,201)
+            with urllib.request.urlopen(base+"/api/state",timeout=3) as response:
+                self.assertEqual(json.load(response)["cards"][0]["data"]["text"],"hello")
+            with urllib.request.urlopen(base+"/events",timeout=3) as response:
+                self.assertTrue(response.readline().startswith(b"data: "))
+            forbidden=urllib.request.Request(base+"/api/note",data=b'{}',headers={"Content-Type":"application/json","Origin":"https://example.org","X-AVA-Local":"1"})
+            with self.assertRaises(urllib.error.HTTPError) as error:
+                urllib.request.urlopen(forbidden,timeout=3)
+            self.assertEqual(error.exception.code,403)
+        finally:
+            http.stop_event.set()
+            http.shutdown()
+            http.server_close()
+            th.join()
+if __name__=="__main__":
+    unittest.main()
