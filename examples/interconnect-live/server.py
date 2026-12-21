@@ -79,6 +79,16 @@ class Store:
             v = self.verify(db)
             if not v["valid"]:
                 raise RuntimeError("integrity failure: write stopped")
+            if kind == "kugel_update":
+                patch = data.get("patch")
+                target = data.get("target")
+                if not isinstance(patch, dict) or not patch or len(patch) > 32:
+                    raise ValueError("invalid patch")
+                if any(not isinstance(k, str) or not SERIAL.fullmatch(k) or k in ("__proto__", "constructor", "prototype") for k in patch):
+                    raise ValueError("invalid patch key")
+                known = {json.loads(r[0])["serial"] for r in db.execute("SELECT payload FROM events")}
+                if serial not in known or (target is not None and (not isinstance(target, str) or target == serial or target not in known)):
+                    raise ValueError("unknown serial or invalid target")
             if kind == "link":
                 target = data.get("target")
                 known = {json.loads(r[0])["serial"] for r in db.execute("SELECT payload FROM events")}
@@ -94,19 +104,30 @@ class Store:
             db.execute("BEGIN")
             v = self.verify(db)
             if not v["valid"]:
-                return {"integrity": v, "cards": [], "links": [], "recent": [], "revision": -1}
+                return {"integrity": v, "cards": [], "kugeln": [], "links": [], "recent": [], "revision": -1}
             rows = db.execute("SELECT id,payload,previous,hash FROM events ORDER BY id").fetchall()
-        cards, links, recent = {}, set(), []
+        cards, links, recent, registry = {}, set(), [], {}
         for n, raw, prev, h in rows:
             e = json.loads(raw)
             e.update(id=n, previous=prev, hash=h)
-            if e["kind"] == "link":
-                links.add((e["serial"], e["data"]["target"]))
+            serial = e["serial"]
+            kugel = registry.setdefault(serial, {"serial": serial, "name": serial, "data": {}, "links": [], "last_update": None})
+            if e["kind"] == "module":
+                kugel["name"] = e["data"].get("module", serial)
+            if e["kind"] == "kugel_update":
+                kugel["data"].update(e["data"]["patch"])
+                kugel["last_update"] = e["timestamp"]
+                if e["data"].get("target") is not None:
+                    links.add((serial, e["data"]["target"]))
+            elif e["kind"] == "link":
+                links.add((serial, e["data"]["target"]))
             else:
                 key = (e["serial"], e["kind"])
                 cards[key] = e
             recent.append(e)
-        return {"integrity": v, "cards": list(cards.values()),
+        for source, target in sorted(links):
+            registry[source]["links"].append(target)
+        return {"integrity": v, "cards": list(cards.values()), "kugeln": list(registry.values()),
                 "links": sorted(links), "recent": recent[-100:], "revision": v["count"]}
 
 
@@ -179,14 +200,14 @@ def periodic(store, stop, task, delay):
 
 HTML = """<!doctype html><html lang="de"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>AVA Interconnect</title><style>
 body{background:#07101b;color:#e5f5ff;font:16px system-ui;margin:0;padding:24px}main{max-width:1100px;margin:auto}h1{color:#75ebd1}small{color:#9baec3}input,textarea,button{box-sizing:border-box;font:inherit;padding:10px;border:1px solid #456;border-radius:8px;background:#102234;color:#fff;max-width:100%}form{display:flex;flex-wrap:wrap;gap:8px;margin:12px 0}textarea{width:100%}button{cursor:pointer}#cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:12px}.card{border:1px solid #345;border-radius:14px;padding:14px;background:#0d1b2b;overflow-wrap:anywhere}.ball{display:inline-block;width:14px;height:14px;border-radius:50%;background:#a4a8b7;margin-right:8px}.reachable,.measured{background:#50d5a5}.unknown{background:#e8bc5c}pre{white-space:pre-wrap;overflow-wrap:anywhere}a{color:#75ebd1}</style>
-<main><small>01610 / NACHHALL / LOCAL ONLY</small><h1>AVA · INTERCONNECT</h1><p id="connection">Verbindung wird aufgebaut …</p><p id="integrity"></p><nav><a href="/">Dashboard</a> · <a href="/documents">Dokumentation</a> · <a href="/api/export">JSON-Export (letzte 100 Ereignisse)</a></nav><h2>Informationskugeln</h2><input id="query" placeholder="Seriennummer oder Inhalt suchen"><section id="cards"></section><h2>Dokument speichern</h2><form id="note"><input name="serial" required maxlength="64" placeholder="01610-0001"><textarea name="text" required maxlength="2000" placeholder="Notiz (manuelle Eingabe, kein Messnachweis)"></textarea><button>Speichern</button></form><h2>Kugeln verknüpfen</h2><form id="link"><input name="serial" required placeholder="Quell-Seriennummer"><input name="target" required placeholder="Ziel-Seriennummer"><button>Verknüpfen</button></form><p id="notice"></p><pre id="links"></pre><h2>Letzte Ereignisse</h2><pre id="recent"></pre></main><script src="/app.js"></script></html>"""
+<main><small>01610 / NACHHALL / LOCAL ONLY</small><h1>AVA · INTERCONNECT</h1><p id="connection">Verbindung wird aufgebaut …</p><p id="integrity"></p><nav><a href="/">Dashboard</a> · <a href="/documents">Dokumentation</a> · <a href="/api/export">JSON-Export (letzte 100 Ereignisse)</a></nav><h2>Informationskugeln</h2><input id="query" placeholder="Seriennummer oder Inhalt suchen"><section id="cards"></section><h2>Dokument speichern</h2><form id="note"><input name="serial" required maxlength="64" placeholder="01610-0001"><textarea name="text" required maxlength="2000" placeholder="Notiz (manuelle Eingabe, kein Messnachweis)"></textarea><button>Speichern</button></form><h2>Kugeln verknüpfen</h2><form id="link"><input name="serial" required placeholder="Quell-Seriennummer"><input name="target" required placeholder="Ziel-Seriennummer"><button>Verknüpfen</button></form><h2>Kugel-Daten aktualisieren</h2><form id="kugel"><input name="serial" required maxlength="64" placeholder="Bestehende Seriennummer"><textarea name="patch" required maxlength="6000" placeholder='{"beschreibung":"Notiz"}'></textarea><input name="target" placeholder="Optional: Ziel-Seriennummer"><button>Update speichern</button></form><pre id="registry"></pre><p id="notice"></p><pre id="links"></pre><h2>Letzte Ereignisse</h2><pre id="recent"></pre></main><script src="/app.js"></script></html>"""
 
 JS = """'use strict';
 const $=id=>document.getElementById(id); let snapshot=null;
-function render(){if(!snapshot)return;const q=$('query').value.toLowerCase();$('cards').replaceChildren();for(const e of snapshot.cards){if(!JSON.stringify(e).toLowerCase().includes(q))continue;const card=document.createElement('article');card.className='card';const h=document.createElement('h3');const b=document.createElement('span');b.className='ball '+e.state;h.append(b,document.createTextNode(e.serial));const p=document.createElement('p');const age=(Date.now()-Date.parse(e.timestamp))/1000;const stale=(e.kind==='github'&&age>1800)||(e.kind==='snapshot'&&age>180);if(stale)b.className='ball unknown';p.textContent=e.kind+' · '+(stale?'stale / unknown':e.state)+' · '+e.source;const t=document.createElement('small');t.textContent=e.timestamp;const d=document.createElement('pre');d.textContent=JSON.stringify(e.data,null,2);card.append(h,p,t,d);$('cards').append(card)}$('integrity').textContent=snapshot.integrity.valid?'AVE: Hashkette gültig · '+snapshot.integrity.count+' Ereignisse':'AVE: Integritätsfehler – Schreibstopp';$('links').textContent=JSON.stringify(snapshot.links,null,2);$('recent').textContent=snapshot.recent.slice(-10).reverse().map(e=>e.timestamp+' '+e.serial+' '+e.kind+' '+e.state).join('\\n')}
+function render(){if(!snapshot)return;const q=$('query').value.toLowerCase();$('cards').replaceChildren();for(const e of snapshot.cards){if(!JSON.stringify(e).toLowerCase().includes(q))continue;const card=document.createElement('article');card.className='card';const h=document.createElement('h3');const b=document.createElement('span');b.className='ball '+e.state;h.append(b,document.createTextNode(e.serial));const p=document.createElement('p');const age=(Date.now()-Date.parse(e.timestamp))/1000;const stale=(e.kind==='github'&&age>1800)||(e.kind==='snapshot'&&age>180);if(stale)b.className='ball unknown';p.textContent=e.kind+' · '+(stale?'stale / unknown':e.state)+' · '+e.source;const t=document.createElement('small');t.textContent=e.timestamp;const d=document.createElement('pre');d.textContent=JSON.stringify(e.data,null,2);card.append(h,p,t,d);$('cards').append(card)}$('integrity').textContent=snapshot.integrity.valid?'AVE: Hashkette gültig · '+snapshot.integrity.count+' Ereignisse':'AVE: Integritätsfehler – Schreibstopp';$('registry').textContent=JSON.stringify((snapshot.kugeln||[]).filter(k=>JSON.stringify(k).toLowerCase().includes(q)),null,2);$('links').textContent=JSON.stringify(snapshot.links,null,2);$('recent').textContent=snapshot.recent.slice(-10).reverse().map(e=>e.timestamp+' '+e.serial+' '+e.kind+' '+e.state).join('\\n')}
 async function refresh(){try{const r=await fetch('/api/state',{cache:'no-store'});if(!r.ok)throw Error('HTTP '+r.status);snapshot=await r.json();render()}catch(e){$('connection').textContent='Datenabruf fehlgeschlagen: '+e.message}}
 $('query').oninput=render;const stream=new EventSource('/events');stream.onopen=()=>{$('connection').textContent='Lokaler Ereignisstrom verbunden';refresh()};stream.onmessage=refresh;stream.onerror=()=>{$('connection').textContent='Ereignisstrom unterbrochen – Wiederverbindung läuft'};
-for(const kind of ['note','link']){$(kind).onsubmit=async e=>{e.preventDefault();try{const data=Object.fromEntries(new FormData(e.target));const r=await fetch('/api/'+kind,{method:'POST',headers:{'Content-Type':'application/json','X-AVA-Local':'1'},body:JSON.stringify(data)});const result=await r.json();if(!r.ok)throw Error(result.error);$('notice').textContent='Gespeichert: '+result.hash;e.target.reset();refresh()}catch(err){$('notice').textContent=err.message}}}
+for(const kind of ['note','link','kugel']){$(kind).onsubmit=async e=>{e.preventDefault();try{const data=Object.fromEntries(new FormData(e.target));if(kind==='kugel'){data.patch=JSON.parse(data.patch);if(!data.target)delete data.target}const r=await fetch('/api/'+kind,{method:'POST',headers:{'Content-Type':'application/json','X-AVA-Local':'1'},body:JSON.stringify(data)});const result=await r.json();if(!r.ok)throw Error(result.error);$('notice').textContent='Gespeichert: '+result.hash;e.target.reset();refresh()}catch(err){$('notice').textContent=err.message}}}
 refresh();"""
 
 
@@ -259,7 +280,7 @@ def handler(store, role):
                 self.headers.get("Content-Type") != "application/json"):
                 return self.send_data(403, {"error": "local same-origin JSON only"})
             path = urlsplit(self.path).path
-            if path not in ("/api/note", "/api/link"):
+            if path not in ("/api/note", "/api/link", "/api/kugel"):
                 return self.send_data(404, {"error": "not found"})
             try:
                 n = int(self.headers.get("Content-Length", "0"))
@@ -274,6 +295,10 @@ def handler(store, role):
                     if not isinstance(value, str) or not value.strip() or len(value) > 2000:
                         raise ValueError("invalid note")
                     h = store.append(serial, "note", "manual", "user_input", {"text": value})
+                elif path == "/api/kugel":
+                    if set(obj) - {"serial", "patch", "target"}:
+                        raise ValueError("unexpected field")
+                    h = store.append(serial, "kugel_update", "manual", "user_input", {"patch": obj.get("patch"), "target": obj.get("target")})
                 else:
                     target = obj.get("target")
                     if not isinstance(target, str) or not SERIAL.fullmatch(target):
