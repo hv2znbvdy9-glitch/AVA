@@ -20,6 +20,11 @@ npx ava "echo hello"
 npx ava --safe-local-node
 ```
 
+On Windows, this local read-only report queries Defender and firewall profile
+status and records the collection time and source. On other platforms, or when
+a query fails, those values remain `unknown`. It does not connect to another
+computer; run it on the machine whose local status you want to inspect.
+
 ```bash
 npx ava --repair-windows-system-files
 ```
