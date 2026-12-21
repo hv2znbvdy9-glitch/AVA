@@ -101,7 +101,7 @@ function collectWindowsSecurityStatus() {
 const script = [
 "$defender = try {",
 "$s = Get-MpComputerStatus -ErrorAction Stop",
-"[ordered]@{ status = if ($s.RealTimeProtectionEnabled) { 'enabled' } else { 'disabled' }; real_time_protection_enabled = [bool]$s.RealTimeProtectionEnabled; antivirus_enabled = [bool]$s.AntivirusEnabled; signatures_last_updated = if ($s.AntivirusSignatureLastUpdated) { $s.AntivirusSignatureLastUpdated.ToString('o') } else { $null } }",
+"[ordered]@{ status = if ($null -eq $s.RealTimeProtectionEnabled) { 'unknown' } elseif ($s.RealTimeProtectionEnabled) { 'enabled' } else { 'disabled' }; real_time_protection_enabled = if ($null -eq $s.RealTimeProtectionEnabled) { $null } else { [bool]$s.RealTimeProtectionEnabled }; antivirus_enabled = if ($null -eq $s.AntivirusEnabled) { $null } else { [bool]$s.AntivirusEnabled }; signatures_last_updated = if ($s.AntivirusSignatureLastUpdated) { $s.AntivirusSignatureLastUpdated.ToString('o') } else { $null } }",
 "} catch { [ordered]@{ status = 'unknown'; reason = 'Defender status query failed.' } }",
 "$firewall = try {",
 "$profiles = @(Get-NetFirewallProfile -ErrorAction Stop | Select-Object Name, Enabled, DefaultInboundAction, DefaultOutboundAction)",
