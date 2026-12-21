@@ -128,15 +128,24 @@ def github_check(store, token=""):
                 data = {"repository": repo, "branch": obj.get("default_branch"),
                         "pushed_at": obj.get("pushed_at"), "http_status": response.status}
                 state = "reachable"
+            # Latest workflow is a historical run, never proof that a service is live.
+            run_req = urllib.request.Request(url + "/actions/runs?per_page=1", headers=headers)
+            try:
+                with opener.open(run_req, timeout=10) as response:
+                    runs = json.loads(response.read(262144)).get("workflow_runs", [])
+                run = runs[0] if runs else {}
+                data["latest_workflow"] = {k: run.get(k) for k in ("id", "status", "conclusion", "head_sha", "updated_at")} if run else None
+            except (OSError, ValueError):
+                data["latest_workflow"] = None
         except urllib.error.HTTPError as error:
             data, state = {"repository": repo, "http_status": error.code}, "unknown"
             if error.code in (403, 429):
                 store.append("GH-" + repo, "github", state, "github_api", data)
-                return max(300, min(3600, int(error.headers.get("Retry-After", "300")))) if error.headers.get("Retry-After", "").isdigit() else 300
+                return max(900, min(3600, int(error.headers.get("Retry-After", "900")))) if error.headers.get("Retry-After", "").isdigit() else 900
         except (OSError, ValueError):
             data, state = {"repository": repo, "reason": "request failed"}, "unknown"
         store.append("GH-" + repo, "github", state, "github_api", data)
-    return 300
+    return 900
 
 
 def windows_check(store):
@@ -174,7 +183,7 @@ body{background:#07101b;color:#e5f5ff;font:16px system-ui;margin:0;padding:24px}
 
 JS = """'use strict';
 const $=id=>document.getElementById(id); let snapshot=null;
-function render(){if(!snapshot)return;const q=$('query').value.toLowerCase();$('cards').replaceChildren();for(const e of snapshot.cards){if(!JSON.stringify(e).toLowerCase().includes(q))continue;const card=document.createElement('article');card.className='card';const h=document.createElement('h3');const b=document.createElement('span');b.className='ball '+e.state;h.append(b,document.createTextNode(e.serial));const p=document.createElement('p');p.textContent=e.kind+' · '+e.state+' · '+e.source;const t=document.createElement('small');t.textContent=e.timestamp;const d=document.createElement('pre');d.textContent=JSON.stringify(e.data,null,2);card.append(h,p,t,d);$('cards').append(card)}$('integrity').textContent=snapshot.integrity.valid?'AVE: Hashkette gültig · '+snapshot.integrity.count+' Ereignisse':'AVE: Integritätsfehler – Schreibstopp';$('links').textContent=JSON.stringify(snapshot.links,null,2);$('recent').textContent=snapshot.recent.slice(-10).reverse().map(e=>e.timestamp+' '+e.serial+' '+e.kind+' '+e.state).join('\\n')}
+function render(){if(!snapshot)return;const q=$('query').value.toLowerCase();$('cards').replaceChildren();for(const e of snapshot.cards){if(!JSON.stringify(e).toLowerCase().includes(q))continue;const card=document.createElement('article');card.className='card';const h=document.createElement('h3');const b=document.createElement('span');b.className='ball '+e.state;h.append(b,document.createTextNode(e.serial));const p=document.createElement('p');const age=(Date.now()-Date.parse(e.timestamp))/1000;const stale=(e.kind==='github'&&age>1800)||(e.kind==='snapshot'&&age>180);if(stale)b.className='ball unknown';p.textContent=e.kind+' · '+(stale?'stale / unknown':e.state)+' · '+e.source;const t=document.createElement('small');t.textContent=e.timestamp;const d=document.createElement('pre');d.textContent=JSON.stringify(e.data,null,2);card.append(h,p,t,d);$('cards').append(card)}$('integrity').textContent=snapshot.integrity.valid?'AVE: Hashkette gültig · '+snapshot.integrity.count+' Ereignisse':'AVE: Integritätsfehler – Schreibstopp';$('links').textContent=JSON.stringify(snapshot.links,null,2);$('recent').textContent=snapshot.recent.slice(-10).reverse().map(e=>e.timestamp+' '+e.serial+' '+e.kind+' '+e.state).join('\\n')}
 async function refresh(){try{const r=await fetch('/api/state',{cache:'no-store'});if(!r.ok)throw Error('HTTP '+r.status);snapshot=await r.json();render()}catch(e){$('connection').textContent='Datenabruf fehlgeschlagen: '+e.message}}
 $('query').oninput=render;const stream=new EventSource('/events');stream.onopen=()=>{$('connection').textContent='Lokaler Ereignisstrom verbunden';refresh()};stream.onmessage=refresh;stream.onerror=()=>{$('connection').textContent='Ereignisstrom unterbrochen – Wiederverbindung läuft'};
 for(const kind of ['note','link']){$(kind).onsubmit=async e=>{e.preventDefault();try{const data=Object.fromEntries(new FormData(e.target));const r=await fetch('/api/'+kind,{method:'POST',headers:{'Content-Type':'application/json','X-AVA-Local':'1'},body:JSON.stringify(data)});const result=await r.json();if(!r.ok)throw Error(result.error);$('notice').textContent='Gespeichert: '+result.hash;e.target.reset();refresh()}catch(err){$('notice').textContent=err.message}}}
@@ -297,7 +306,7 @@ def main():
         for server in servers:
             threading.Thread(target=server.serve_forever, daemon=True).start()
         token = os.environ.get("AVA_GITHUB_READ_TOKEN", "")
-        threading.Thread(target=periodic, args=(store, stop, lambda s: github_check(s, token), 300), daemon=True).start()
+        threading.Thread(target=periodic, args=(store, stop, lambda s: github_check(s, token), 900), daemon=True).start()
         threading.Thread(target=periodic, args=(store, stop, windows_check, 60), daemon=True).start()
         print("AVA dashboard: http://127.0.0.1:8765", flush=True)
         while not stop.wait(1):
