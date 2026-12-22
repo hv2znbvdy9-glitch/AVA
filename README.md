@@ -42,6 +42,10 @@ npm run g15
 ```
 
 ```bash
+npm run state-engine -- HYPOTHESIS TESTING VERIFIED
+```
+
+```bash
 node bin/cli.js --avatar-01610
 ```
 
@@ -96,6 +100,45 @@ const trace = simulateNeuron({
 console.log(Math.max(...trace.map((sample) => sample.voltage)));
 ```
 
+### State engine
+
+```js
+const {State, StateEngine} = require('ava');
+const engine = new StateEngine(); // OBSERVED
+engine.transition(State.HYPOTHESIS);
+engine.transition(State.TESTING);
+console.log(engine.get_hash());    // SHA-256 hex
+console.log(engine.export_json()); // JSON string
+```
+
+The Python API is also available as `from ava import State, StateEngine`;
+its `get_hash()` returns a Python hashlib object (use `.hexdigest()`).
+Both implementations accept any of the five states, including repeated or
+backward transitions, and reject invalid values without changing the engine.
+The CLI accepts uppercase state names after `--state-engine` and prints the
+export, or exits nonzero for an invalid state.
+
+The export contains `state`, `history` (including the initial `OBSERVED`),
+`transitions` (ordered `{from, to, timestamp}` records, UTC ISO 8601), and
+`hash`. The digest is SHA-256 of UTF-8 compact JSON containing `history` then
+`transitions`, with transition keys in the order shown. Timestamps are part
+of the digest, so independently timed runs need not match. This digest replaces
+the earlier Python history-only digest; it is a checksum, not authentication
+or immutable storage. Preserve the exported records and their ordering to
+reproduce it.
+
+For the G15 reference, `runG15MatrixCore()` computes
+`A³ + 2A² + 2I = A V A + 2I` for `V = A + 2I`, yielding
+`[[53,74],[111,164]]`. `sha256(Q)` hashes compact JSON and yields
+`e04b1d9de3578d93e71284cd0aca924777aa35c459c2dc30b2c4b08567138238`.
+Python's `ava.g15_core.calculate` and `ava.ave_integrity.serialize` provide
+the corresponding exact-integer calculation and encoding. The PowerShell
+example's `ConvertTo-Json` formatting and pipeline enumeration may produce
+different bytes; use `ConvertTo-Json -InputObject $Q -Depth 3 -Compress`
+and hash its UTF-8 output to compare the compact representation. The
+separate `ava.crypto_core` AES-GCM example is not key management; the state
+engine does not encrypt or authenticate its history.
+
 ### Options
 
 | Option   | Type    | Default         | Description                      |
@@ -107,6 +150,7 @@ console.log(Math.max(...trace.map((sample) => sample.voltage)));
 
 ```bash
 npm test
+PYTHONDONTWRITEBYTECODE=1 python -m unittest discover -s tests -p test_state_engine.py
 ```
 
 The npm scripts above deliberately use the repository-local CLI. This avoids
