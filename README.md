@@ -25,6 +25,19 @@ status and records the collection time and source. On other platforms, or when
 a query fails, those values remain `unknown`. It does not connect to another
 computer; run it on the machine whose local status you want to inspect.
 
+### Local monitoring services
+
+`npm run local:start` starts three separate HTTP services, each bound only to
+`127.0.0.1`: serial-numbered notes and links with a persistent SHA-256 chain
+and SSE updates (`4174`), a read-only GitHub repository snapshot (`4175`), and
+local Defender/firewall snapshots (`4176`). Set `AVA_GITHUB_REPOSITORY` to
+`owner/repository` to enable GitHub polling. Polling is rate-limited, uses
+unauthenticated GET requests, and never writes to GitHub. Notes and links are
+stored in `~/.ava-local/notes-chain.jsonl` (or the equivalent home directory
+on Windows); invalid or altered history prevents the notes service from
+starting. `AVA_NOTES_PORT`, `AVA_GITHUB_PORT`, and `AVA_SECURITY_PORT` override
+the default ports. These services expose no shell-command endpoint.
+
 ```bash
 npx ava --repair-windows-system-files
 ```
