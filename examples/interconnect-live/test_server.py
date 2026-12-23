@@ -1,109 +1,88 @@
-import http.client
 import json
+import sqlite3
 import tempfile
 import threading
 import unittest
+import urllib.request
 from pathlib import Path
+from http.server import ThreadingHTTPServer
+from server import Store, handler
 
-from server import create_server
-
-
-class InterconnectServerTests(unittest.TestCase):
+class InterconnectTests(unittest.TestCase):
     def setUp(self):
-        self.temp_dir = tempfile.TemporaryDirectory()
-        database = Path(self.temp_dir.name) / 'state.sqlite3'
-        self.server = create_server(0, database)
-        self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
-        self.thread.start()
-        self.port = self.server.server_port
-
+        self.tmp = tempfile.TemporaryDirectory()
+        self.store = Store(Path(self.tmp.name) / "events.db")
     def tearDown(self):
-        self.server.shutdown()
-        self.server.server_close()
-        self.server.registry.close()
-        self.thread.join(timeout=2)
-        self.temp_dir.cleanup()
+        self.tmp.cleanup()
+    def test_persistence_and_links(self):
+        self.store.append("01610-1", "note", "manual", "user", {"text":"alpha"})
+        self.store.append("01610-2", "note", "manual", "user", {"text":"beta"})
+        self.store.append("01610-1", "link", "manual", "user", {"target":"01610-2"})
+        other = Store(self.store.path)
+        self.assertEqual(other.snapshot()["links"], [("01610-1","01610-2")])
+        self.assertEqual(other.verify()["count"], 3)
+    def test_tampering_stops_writes(self):
+        self.store.append("A", "note", "manual", "user", {"text":"original"})
+        with sqlite3.connect(self.store.path) as db:
+            db.execute("UPDATE events SET payload='{}' WHERE id=1")
+        self.assertFalse(self.store.verify()["valid"])
+        with self.assertRaises(RuntimeError):
+            self.store.append("B","note","manual","user",{})
+    def test_invalid_inputs(self):
+        with self.assertRaises(ValueError):
+            self.store.append("../escape","note","manual","user",{})
+        with self.assertRaises(ValueError):
+            self.store.append("A","link","manual","user",{"target":"B"})
+    def test_concurrent_append(self):
+        with __import__("concurrent.futures", fromlist=["ThreadPoolExecutor"]).ThreadPoolExecutor(max_workers=4) as pool:
+            list(pool.map(lambda i:self.store.append("A","note","manual","user",{"i":i}),range(12)))
+        self.assertEqual(self.store.verify()["count"],12)
+    def test_kugel_patch_persistence_and_atomic_link(self):
+        for serial, name in (("01610-0001", "AVA"), ("01610-0002", "AVE")):
+            self.store.append(serial, "module", "unknown", "registry", {"module":name})
+        self.store.append("01610-0001", "kugel_update", "manual", "user_input", {"patch":{"alpha":1,"beta":2},"target":"01610-0002"})
+        self.store.append("01610-0001", "kugel_update", "manual", "user_input", {"patch":{"alpha":3},"target":"01610-0002"})
+        snap = Store(self.store.path).snapshot()
+        kugel = next(k for k in snap["kugeln"] if k["serial"] == "01610-0001")
+        self.assertEqual(kugel["name"], "AVA")
+        self.assertEqual(kugel["data"], {"alpha":3,"beta":2})
+        self.assertEqual(kugel["links"], ["01610-0002"])
+        self.assertEqual(snap["integrity"]["count"], 4)
+        with self.assertRaises(ValueError):
+            self.store.append("01610-0001", "kugel_update", "manual", "user_input", {"patch":{"alpha":99},"target":"missing"})
+        with self.assertRaises(ValueError):
+            self.store.append("missing", "kugel_update", "manual", "user_input", {"patch":{"alpha":99}})
+        with self.assertRaises(ValueError):
+            self.store.append("01610-0001", "kugel_update", "manual", "user_input", {"patch":{"__proto__":{}}})
+        self.assertEqual(self.store.verify()["count"], 4)
 
-    def request(self, method, path, body=None, headers=None):
-        connection = http.client.HTTPConnection('127.0.0.1', self.port, timeout=2)
-        encoded_body = None if body is None else json.dumps(body)
-        connection.request(method, path, body=encoded_body, headers=headers or {})
-        response = connection.getresponse()
-        payload = response.read()
-        result = response.status, response.getheaders(), payload
-        connection.close()
-        return result
-
-    def post_update(self, serial='01610-0001', body=None, headers=None):
-        return self.request(
-            'POST',
-            '/api/modules/{0}/update'.format(serial),
-            body if body is not None else {'newData': {'status': 'ready'}},
-            headers if headers is not None else {'Content-Type': 'application/json'},
-        )
-
-    def test_dashboard_and_module_list_are_served(self):
-        self.assertEqual(self.server.server_address[0], '127.0.0.1')
-        status, headers, body = self.request('GET', '/')
-        self.assertEqual(status, 200)
-        self.assertIn('text/html', dict(headers)['Content-Type'])
-        self.assertIn(b'AVA Interconnect Live', body)
-        status, _, body = self.request('GET', '/api/modules')
-        modules = json.loads(body)
-        self.assertEqual(status, 200)
-        self.assertEqual([item['sn'] for item in modules], ['01610-0001', '01610-0002'])
-
-    def test_update_merges_data_persists_and_rejects_unknown_modules(self):
-        self.post_update(body={'newData': {'status': 'ready'}, 'linkTo': '01610-0002'})
-        status, _, body = self.request('GET', '/api/modules')
-        modules = {item['sn']: item for item in json.loads(body)}
-        self.assertEqual(status, 200)
-        self.assertEqual(modules['01610-0001']['data'], {'status': 'ready'})
-        self.assertEqual(modules['01610-0001']['links'], ['01610-0002'])
-
-        self.server.shutdown()
-        self.server.server_close()
-        self.server.registry.close()
-        self.thread.join(timeout=2)
-        database = Path(self.temp_dir.name) / 'state.sqlite3'
-        self.server = create_server(0, database)
-        self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
-        self.thread.start()
-        self.port = self.server.server_port
-        status, _, body = self.request('GET', '/api/modules')
-        persisted = {item['sn']: item for item in json.loads(body)}
-        self.assertEqual(status, 200)
-        self.assertEqual(persisted['01610-0001']['data'], {'status': 'ready'})
-        status, _, _ = self.post_update(serial='01610-9999')
-        self.assertEqual(status, 404)
-
-    def test_invalid_updates_and_unknown_routes_are_rejected(self):
-        status, _, _ = self.post_update(body={'newData': [], 'command': 'whoami'})
-        self.assertEqual(status, 400)
-        status, _, _ = self.post_update(headers={'Content-Type': 'text/plain'})
-        self.assertEqual(status, 415)
-        status, _, _ = self.request('POST', '/api/modules/01610-0001/execute', {'command': 'whoami'})
-        self.assertEqual(status, 404)
-        status, _, _ = self.request('GET', '/not-a-route')
-        self.assertEqual(status, 404)
-
-    def test_sse_stream_emits_snapshot_and_module_changes(self):
-        stream = http.client.HTTPConnection('127.0.0.1', self.port, timeout=3)
-        stream.request('GET', '/events')
-        response = stream.getresponse()
-        self.assertEqual(response.status, 200)
-        self.assertEqual(response.getheader('Content-Type'), 'text/event-stream; charset=utf-8')
-        self.assertIn(b'event: snapshot', response.readline())
-        self.assertTrue(response.readline().startswith(b'data: '))
-        self.assertEqual(response.readline().strip(), b'')
-
-        self.post_update(body={'newData': {'status': 'online'}})
-        self.assertEqual(response.readline(), b'event: kugel-changed\n')
-        payload = json.loads(response.readline()[6:])
-        self.assertEqual(payload['sn'], '01610-0001')
-        self.assertEqual(payload['data']['status'], 'online')
-        stream.close()
-
-
-if __name__ == '__main__':
+    def test_http_and_sse(self):
+        http = ThreadingHTTPServer(("127.0.0.1",0),handler(self.store,"dashboard"))
+        http.stop_event = threading.Event()
+        th = threading.Thread(target=http.serve_forever,daemon=True)
+        th.start()
+        base = "http://127.0.0.1:"+str(http.server_port)
+        try:
+            req=urllib.request.Request(base+"/api/note",data=b'{"serial":"A","text":"hello"}',headers={"Content-Type":"application/json","X-AVA-Local":"1"})
+            with urllib.request.urlopen(req,timeout=3) as response:
+                self.assertEqual(response.status,201)
+            with urllib.request.urlopen(base+"/api/state",timeout=3) as response:
+                self.assertEqual(json.load(response)["cards"][0]["data"]["text"],"hello")
+            with urllib.request.urlopen(base+"/status",timeout=3) as response:
+                status = json.load(response)
+                self.assertTrue(status["integrity"]["valid"])
+                self.assertEqual(status["status"][0]["sn"], "A")
+                self.assertEqual(status["status"][0]["linkCount"], 0)
+            with urllib.request.urlopen(base+"/events",timeout=3) as response:
+                self.assertTrue(response.readline().startswith(b"data: "))
+            forbidden=urllib.request.Request(base+"/api/note",data=b'{}',headers={"Content-Type":"application/json","Origin":"https://example.org","X-AVA-Local":"1"})
+            with self.assertRaises(urllib.error.HTTPError) as error:
+                urllib.request.urlopen(forbidden,timeout=3)
+            self.assertEqual(error.exception.code,403)
+        finally:
+            http.stop_event.set()
+            http.shutdown()
+            http.server_close()
+            th.join()
+if __name__=="__main__":
     unittest.main()

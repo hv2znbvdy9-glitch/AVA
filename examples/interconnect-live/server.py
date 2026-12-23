@@ -1,260 +1,356 @@
 #!/usr/bin/env python3
-"""Local, dependency-free SSE dashboard for AVA module status."""
-
-import argparse
+"""AVA Interconnect: local monitoring, persistent evidence, SSE dashboard."""
+import hashlib
 import json
-import queue
+import os
 import re
 import sqlite3
+import subprocess
 import threading
+import time
+import urllib.error
+import urllib.request
+from contextlib import closing
+from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlsplit
 
-
-MODULES = (
-    {'sn': '01610-0001', 'name': 'AVA'},
-    {'sn': '01610-0002', 'name': 'AVE'},
-)
-MAX_BODY_BYTES = 64 * 1024
-MAX_LINKS = 100
-SERIAL_NUMBER_RE = re.compile(r'^/api/modules/([A-Za-z0-9-]+)/update$')
-
-
-def encode_json(value):
-    return json.dumps(value, ensure_ascii=False, allow_nan=False, separators=(',', ':'))
+OWNER = "hv2znbvdy9-glitch"
+REPOS = ("AVA", "AVA-007", "DEVITO", "ava-integration-core",
+         "ava-neuro-node", "neuro-node-core", "ava-arch")
+MODULES = ("AVA", "AVE", "LEA", "NEURO", "JARVIS", "SOPHIA", "QUANTUM",
+           "GHZ-37D", "TANGLE", "VIV", "ORBIT", "SOC")
+PORTS = (8765, 8766, 8767)
+ZERO = "0" * 64
+SERIAL = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}\Z")
 
 
-class KugelRegistry:
-    def __init__(self, database_path):
-        self._lock = threading.RLock()
-        self._subscribers = set()
-        self._connection = sqlite3.connect(database_path, check_same_thread=False)
-        self._connection.execute(
-            'CREATE TABLE IF NOT EXISTS modules ('
-            'sn TEXT PRIMARY KEY, name TEXT NOT NULL, data TEXT NOT NULL, links TEXT NOT NULL)'
-        )
-        self._connection.executemany(
-            'INSERT OR IGNORE INTO modules (sn, name, data, links) VALUES (?, ?, ?, ?)',
-            [(module['sn'], module['name'], '{}', '[]') for module in MODULES],
-        )
-        self._connection.commit()
+def utc():
+    return datetime.now(timezone.utc).isoformat()
 
-    def list_modules(self):
-        with self._lock:
-            rows = self._connection.execute(
-                'SELECT sn, name, data, links FROM modules ORDER BY sn'
-            ).fetchall()
-        return [
-            {'sn': sn, 'name': name, 'data': json.loads(data), 'links': json.loads(links)}
-            for sn, name, data, links in rows
-        ]
 
-    def update(self, serial_number, new_data, link_to=None):
-        if not isinstance(new_data, dict):
-            raise ValueError('newData must be a JSON object')
-        try:
-            encoded_data = encode_json(new_data)
-            if len(encoded_data.encode('utf-8')) > MAX_BODY_BYTES:
-                raise ValueError('newData is too large')
-        except (TypeError, ValueError) as error:
-            raise ValueError('newData must contain JSON-compatible values') from error
-        if link_to is not None and (
-            not isinstance(link_to, str) or not link_to or len(link_to) > 256
-        ):
-            raise ValueError('linkTo must be a non-empty string of at most 256 characters')
+def canonical(obj):
+    return json.dumps(obj, sort_keys=True, ensure_ascii=False,
+                      separators=(",", ":"), allow_nan=False)
 
-        with self._lock:
-            row = self._connection.execute(
-                'SELECT name, data, links FROM modules WHERE sn = ?', (serial_number,)
-            ).fetchone()
-            if row is None:
-                return None
 
-            name, current_data, current_links = row
-            data = json.loads(current_data)
-            data.update(new_data)
-            links = json.loads(current_links)
-            if link_to is not None:
-                links = (links + [link_to])[-MAX_LINKS:]
-            module = {'sn': serial_number, 'name': name, 'data': data, 'links': links}
-            self._connection.execute(
-                'UPDATE modules SET data = ?, links = ? WHERE sn = ?',
-                (encode_json(data), encode_json(links), serial_number),
-            )
-            self._connection.commit()
-            self._broadcast({'event': 'kugel-changed', 'data': module})
-            return module
+def digest(previous, event):
+    return hashlib.sha256((previous + canonical(event)).encode("utf-8")).hexdigest()
 
-    def subscribe(self):
-        subscriber = queue.Queue(maxsize=32)
-        with self._lock:
-            self._subscribers.add(subscriber)
-            subscriber.put({'event': 'snapshot', 'data': self.list_modules()})
-        return subscriber
 
-    def unsubscribe(self, subscriber):
-        with self._lock:
-            self._subscribers.discard(subscriber)
+class Store:
+    def __init__(self, path):
+        self.path = path
+        with closing(self.connect()) as db, db:
+            db.execute("CREATE TABLE IF NOT EXISTS events (id INTEGER PRIMARY KEY, payload TEXT NOT NULL, previous TEXT NOT NULL, hash TEXT NOT NULL)")
 
-    def _broadcast(self, event):
-        for subscriber in tuple(self._subscribers):
-            if subscriber.full():
-                try:
-                    subscriber.get_nowait()
-                except queue.Empty:
-                    pass
+    def connect(self):
+        return sqlite3.connect(self.path, timeout=10)
+
+    def verify(self, db=None):
+        if db is None:
+            with closing(self.connect()) as conn:
+                return self.verify(conn)
+        previous = ZERO
+        expected_id = 1
+        for n, raw, prev, h in db.execute("SELECT id,payload,previous,hash FROM events ORDER BY id"):
             try:
-                subscriber.put_nowait(event)
-            except queue.Full:
-                pass
+                valid = n == expected_id and prev == previous and h == digest(previous, json.loads(raw))
+            except (ValueError, TypeError):
+                valid = False
+            if not valid:
+                return {"valid": False, "first_invalid": n}
+            previous, expected_id = h, expected_id + 1
+        return {"valid": True, "count": expected_id - 1, "head": previous}
 
-    def close(self):
-        with self._lock:
-            self._connection.close()
+    def append(self, serial, kind, state, source, data):
+        if not isinstance(serial, str) or not SERIAL.fullmatch(serial):
+            raise ValueError("invalid serial")
+        if not isinstance(data, dict):
+            raise ValueError("data must be object")
+        event = dict(serial=serial, kind=kind, state=state, source=source,
+                     timestamp=utc(), data=data)
+        raw = canonical(event)
+        if len(raw.encode("utf-8")) > 16000:
+            raise ValueError("event too large")
+        with closing(self.connect()) as db, db:
+            db.execute("BEGIN IMMEDIATE")
+            v = self.verify(db)
+            if not v["valid"]:
+                raise RuntimeError("integrity failure: write stopped")
+            if kind == "kugel_update":
+                patch = data.get("patch")
+                target = data.get("target")
+                if not isinstance(patch, dict) or not patch or len(patch) > 32:
+                    raise ValueError("invalid patch")
+                if any(not isinstance(k, str) or not SERIAL.fullmatch(k) or k in ("__proto__", "constructor", "prototype") for k in patch):
+                    raise ValueError("invalid patch key")
+                known = {json.loads(r[0])["serial"] for r in db.execute("SELECT payload FROM events")}
+                if serial not in known or (target is not None and (not isinstance(target, str) or target == serial or target not in known)):
+                    raise ValueError("unknown serial or invalid target")
+            if kind == "link":
+                target = data.get("target")
+                known = {json.loads(r[0])["serial"] for r in db.execute("SELECT payload FROM events")}
+                if target == serial or serial not in known or target not in known:
+                    raise ValueError("link requires two different existing serials")
+            h = digest(v["head"], event)
+            db.execute("INSERT INTO events(payload,previous,hash) VALUES(?,?,?)",
+                       (raw, v["head"], h))
+            return h
+
+    def snapshot(self):
+        with closing(self.connect()) as db:
+            db.execute("BEGIN")
+            v = self.verify(db)
+            if not v["valid"]:
+                return {"integrity": v, "cards": [], "kugeln": [], "links": [], "recent": [], "revision": -1}
+            rows = db.execute("SELECT id,payload,previous,hash FROM events ORDER BY id").fetchall()
+        cards, links, recent, registry = {}, set(), [], {}
+        for n, raw, prev, h in rows:
+            e = json.loads(raw)
+            e.update(id=n, previous=prev, hash=h)
+            serial = e["serial"]
+            kugel = registry.setdefault(serial, {"serial": serial, "name": serial, "data": {}, "links": [], "last_update": None})
+            if e["kind"] == "module":
+                kugel["name"] = e["data"].get("module", serial)
+            if e["kind"] == "kugel_update":
+                kugel["data"].update(e["data"]["patch"])
+                kugel["last_update"] = e["timestamp"]
+                if e["data"].get("target") is not None:
+                    links.add((serial, e["data"]["target"]))
+            elif e["kind"] == "link":
+                links.add((serial, e["data"]["target"]))
+            else:
+                key = (e["serial"], e["kind"])
+                cards[key] = e
+            recent.append(e)
+        for source, target in sorted(links):
+            registry[source]["links"].append(target)
+        return {"integrity": v, "cards": list(cards.values()), "kugeln": list(registry.values()),
+                "links": sorted(links), "recent": recent[-100:], "revision": v["count"]}
 
 
-class InterconnectHTTPServer(ThreadingHTTPServer):
-    daemon_threads = True
-    allow_reuse_address = True
-
-    def __init__(self, address, registry):
-        self.registry = registry
-        super().__init__(address, InterconnectRequestHandler)
-
-
-class InterconnectRequestHandler(BaseHTTPRequestHandler):
-    protocol_version = 'HTTP/1.1'
-
-    def do_GET(self):
-        path = urlsplit(self.path).path
-        if path == '/':
-            self._send_file(Path(__file__).with_name('index.html'), 'text/html; charset=utf-8')
-        elif path == '/api/modules':
-            self._send_json(200, self.server.registry.list_modules())
-        elif path == '/events':
-            self._stream_events()
-        else:
-            self._send_json(404, {'error': 'not found'})
-
-    def do_POST(self):
-        match = SERIAL_NUMBER_RE.fullmatch(urlsplit(self.path).path)
-        if match is None:
-            self._send_json(404, {'error': 'not found'})
-            return
-        if self.headers.get_content_type() != 'application/json':
-            self._send_json(415, {'error': 'Content-Type must be application/json'})
-            return
+def github_check(store, token=""):
+    for repo in REPOS:
+        headers = {"User-Agent": "AVA-Interconnect/1.0", "Accept": "application/vnd.github+json"}
+        if token:
+            headers["Authorization"] = "Bearer " + token
+        url = "https://api.github.com/repos/" + OWNER + "/" + repo
+        req = urllib.request.Request(url, headers=headers)
         try:
-            length = int(self.headers.get('Content-Length', ''))
-            if length < 0 or length > MAX_BODY_BYTES:
-                raise ValueError('request body is too large')
-            body = self.rfile.read(length)
-            if len(body) != length:
-                raise ValueError('incomplete request body')
-            payload = json.loads(body.decode('utf-8'), parse_constant=self._reject_constant)
-            if not isinstance(payload, dict) or set(payload) - {'newData', 'linkTo'}:
-                raise ValueError('body must contain only newData and optional linkTo')
-            if 'newData' not in payload:
-                raise ValueError('newData is required')
-            module = self.server.registry.update(
-                match.group(1), payload['newData'], payload.get('linkTo')
-            )
-        except (UnicodeDecodeError, json.JSONDecodeError, ValueError) as error:
-            self._send_json(400, {'error': str(error)})
-            return
-        if module is None:
-            self._send_json(404, {'error': 'unknown module'})
-            return
-        self._send_json(200, module)
+            # No redirects: do not forward credentials to a different host.
+            class NoRedirect(urllib.request.HTTPRedirectHandler):
+                def redirect_request(self, *args, **kwargs):
+                    return None
+            opener = urllib.request.build_opener(NoRedirect())
+            with opener.open(req, timeout=10) as response:
+                obj = json.loads(response.read(262144))
+                data = {"repository": repo, "branch": obj.get("default_branch"),
+                        "pushed_at": obj.get("pushed_at"), "http_status": response.status}
+                state = "reachable"
+            # Latest workflow is a historical run, never proof that a service is live.
+            run_req = urllib.request.Request(url + "/actions/runs?per_page=1", headers=headers)
+            try:
+                with opener.open(run_req, timeout=10) as response:
+                    runs = json.loads(response.read(262144)).get("workflow_runs", [])
+                run = runs[0] if runs else {}
+                data["latest_workflow"] = {k: run.get(k) for k in ("id", "status", "conclusion", "head_sha", "updated_at")} if run else None
+            except (OSError, ValueError):
+                data["latest_workflow"] = None
+        except urllib.error.HTTPError as error:
+            data, state = {"repository": repo, "http_status": error.code}, "unknown"
+            if error.code in (403, 429):
+                store.append("GH-" + repo, "github", state, "github_api", data)
+                return max(900, min(3600, int(error.headers.get("Retry-After", "900")))) if error.headers.get("Retry-After", "").isdigit() else 900
+        except (OSError, ValueError):
+            data, state = {"repository": repo, "reason": "request failed"}, "unknown"
+        store.append("GH-" + repo, "github", state, "github_api", data)
+    return 900
 
-    @staticmethod
-    def _reject_constant(value):
-        raise ValueError('non-finite numbers are not valid JSON')
 
-    def _stream_events(self):
-        subscriber = self.server.registry.subscribe()
-        self.send_response(200)
-        self.send_header('Content-Type', 'text/event-stream; charset=utf-8')
-        self.send_header('Cache-Control', 'no-cache, no-transform')
-        self.send_header('X-Content-Type-Options', 'nosniff')
-        self.send_header('Connection', 'close')
-        self.end_headers()
-        self.close_connection = True
+def windows_check(store):
+    data = {"defender": None, "firewall": None}
+    if os.name == "nt":
+        command = "$ErrorActionPreference='Stop'; $d=Get-MpComputerStatus; $f=Get-NetFirewallProfile; [pscustomobject]@{defender=[bool]$d.RealTimeProtectionEnabled;firewall=@($f | Select-Object Name,Enabled)} | ConvertTo-Json -Compress -Depth 4"
         try:
-            while True:
-                try:
-                    event = subscriber.get(timeout=15)
-                    message = 'event: {0}\ndata: {1}\n\n'.format(
-                        event['event'], encode_json(event['data'])
-                    )
-                except queue.Empty:
-                    message = ': keep-alive\n\n'
-                self.wfile.write(message.encode('utf-8'))
-                self.wfile.flush()
-        except (BrokenPipeError, ConnectionResetError, OSError):
+            system_root = os.environ.get("SystemRoot", r"C:\Windows")
+            exe = str(Path(system_root) / "System32/WindowsPowerShell/v1.0/powershell.exe")
+            result = subprocess.run([exe, "-NoProfile", "-NonInteractive", "-Command", command],
+                                    capture_output=True, text=True, timeout=25, check=True)
+            data = json.loads(result.stdout)
+            state = "measured"
+        except (OSError, subprocess.SubprocessError, ValueError):
+            state = "unknown"
+    else:
+        state = "unknown"
+        data["reason"] = "not running on Windows"
+    store.append("01610-SOC", "snapshot", state, "local_read_only", data)
+
+
+def periodic(store, stop, task, delay):
+    while not stop.is_set():
+        try:
+            delay = task(store) or delay
+        except Exception as error:
+            print("monitor stopped:", type(error).__name__, flush=True)
+            return
+        stop.wait(delay)
+
+
+HTML = """<!doctype html><html lang="de"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>AVA Interconnect</title><style>
+body{background:#07101b;color:#e5f5ff;font:16px system-ui;margin:0;padding:24px}main{max-width:1100px;margin:auto}h1{color:#75ebd1}small{color:#9baec3}input,textarea,button{box-sizing:border-box;font:inherit;padding:10px;border:1px solid #456;border-radius:8px;background:#102234;color:#fff;max-width:100%}form{display:flex;flex-wrap:wrap;gap:8px;margin:12px 0}textarea{width:100%}button{cursor:pointer}#cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:12px}.card{border:1px solid #345;border-radius:14px;padding:14px;background:#0d1b2b;overflow-wrap:anywhere}.ball{display:inline-block;width:14px;height:14px;border-radius:50%;background:#a4a8b7;margin-right:8px}.reachable,.measured{background:#50d5a5}.unknown{background:#e8bc5c}pre{white-space:pre-wrap;overflow-wrap:anywhere}a{color:#75ebd1}</style>
+<main><small>01610 / NACHHALL / LOCAL ONLY</small><h1>AVA · INTERCONNECT</h1><p id="connection">Verbindung wird aufgebaut …</p><p id="integrity"></p><nav><a href="/">Dashboard</a> · <a href="/documents">Dokumentation</a> · <a href="/api/export">JSON-Export (letzte 100 Ereignisse)</a></nav><h2>Informationskugeln</h2><input id="query" placeholder="Seriennummer oder Inhalt suchen"><section id="cards"></section><h2>Dokument speichern</h2><form id="note"><input name="serial" required maxlength="64" placeholder="01610-0001"><textarea name="text" required maxlength="2000" placeholder="Notiz (manuelle Eingabe, kein Messnachweis)"></textarea><button>Speichern</button></form><h2>Kugeln verknüpfen</h2><form id="link"><input name="serial" required placeholder="Quell-Seriennummer"><input name="target" required placeholder="Ziel-Seriennummer"><button>Verknüpfen</button></form><h2>Kugel-Daten aktualisieren</h2><form id="kugel"><input name="serial" required maxlength="64" placeholder="Bestehende Seriennummer"><textarea name="patch" required maxlength="6000" placeholder='{"beschreibung":"Notiz"}'></textarea><input name="target" placeholder="Optional: Ziel-Seriennummer"><button>Update speichern</button></form><pre id="registry"></pre><p id="notice"></p><pre id="links"></pre><h2>Letzte Ereignisse</h2><pre id="recent"></pre></main><script src="/app.js"></script></html>"""
+
+JS = """'use strict';
+const $=id=>document.getElementById(id); let snapshot=null;
+function render(){if(!snapshot)return;const q=$('query').value.toLowerCase();$('cards').replaceChildren();for(const e of snapshot.cards){if(!JSON.stringify(e).toLowerCase().includes(q))continue;const card=document.createElement('article');card.className='card';const h=document.createElement('h3');const b=document.createElement('span');b.className='ball '+e.state;h.append(b,document.createTextNode(e.serial));const p=document.createElement('p');const age=(Date.now()-Date.parse(e.timestamp))/1000;const stale=(e.kind==='github'&&age>1800)||(e.kind==='snapshot'&&age>180);if(stale)b.className='ball unknown';p.textContent=e.kind+' · '+(stale?'stale / unknown':e.state)+' · '+e.source;const t=document.createElement('small');t.textContent=e.timestamp;const d=document.createElement('pre');d.textContent=JSON.stringify(e.data,null,2);card.append(h,p,t,d);$('cards').append(card)}$('integrity').textContent=snapshot.integrity.valid?'AVE: Hashkette gültig · '+snapshot.integrity.count+' Ereignisse':'AVE: Integritätsfehler – Schreibstopp';$('registry').textContent=JSON.stringify((snapshot.kugeln||[]).filter(k=>JSON.stringify(k).toLowerCase().includes(q)),null,2);$('links').textContent=JSON.stringify(snapshot.links,null,2);$('recent').textContent=snapshot.recent.slice(-10).reverse().map(e=>e.timestamp+' '+e.serial+' '+e.kind+' '+e.state).join('\\n')}
+async function refresh(){try{const r=await fetch('/api/state',{cache:'no-store'});if(!r.ok)throw Error('HTTP '+r.status);snapshot=await r.json();render()}catch(e){$('connection').textContent='Datenabruf fehlgeschlagen: '+e.message}}
+$('query').oninput=render;const stream=new EventSource('/events');stream.onopen=()=>{$('connection').textContent='Lokaler Ereignisstrom verbunden';refresh()};stream.onmessage=refresh;stream.onerror=()=>{$('connection').textContent='Ereignisstrom unterbrochen – Wiederverbindung läuft'};
+for(const kind of ['note','link','kugel']){$(kind).onsubmit=async e=>{e.preventDefault();try{const data=Object.fromEntries(new FormData(e.target));if(kind==='kugel'){data.patch=JSON.parse(data.patch);if(!data.target)delete data.target}const r=await fetch('/api/'+kind,{method:'POST',headers:{'Content-Type':'application/json','X-AVA-Local':'1'},body:JSON.stringify(data)});const result=await r.json();if(!r.ok)throw Error(result.error);$('notice').textContent='Gespeichert: '+result.hash;e.target.reset();refresh()}catch(err){$('notice').textContent=err.message}}}
+refresh();"""
+
+
+def handler(store, role):
+    class Handler(BaseHTTPRequestHandler):
+        def log_message(self, fmt, *args):
             pass
-        finally:
-            self.server.registry.unsubscribe(subscriber)
 
-    def _send_json(self, status, value):
-        body = encode_json(value).encode('utf-8')
-        self.send_response(status)
-        self.send_header('Content-Type', 'application/json; charset=utf-8')
-        self.send_header('Content-Length', str(len(body)))
-        self.send_header('X-Content-Type-Options', 'nosniff')
-        self.end_headers()
-        self.wfile.write(body)
+        def allowed_host(self):
+            return self.headers.get("Host") in ("127.0.0.1:" + str(self.server.server_port),
+                                                "localhost:" + str(self.server.server_port))
 
-    def _send_file(self, path, content_type):
-        try:
-            body = path.read_bytes()
-        except OSError:
-            self._send_json(500, {'error': 'dashboard unavailable'})
-            return
-        self.send_response(200)
-        self.send_header('Content-Type', content_type)
-        self.send_header('Content-Length', str(len(body)))
-        self.send_header('X-Content-Type-Options', 'nosniff')
-        self.end_headers()
-        self.wfile.write(body)
+        def send_data(self, status, body, content_type="application/json; charset=utf-8"):
+            if not isinstance(body, str):
+                body = canonical(body)
+            raw = body.encode("utf-8")
+            self.send_response(status)
+            self.send_header("Content-Type", content_type)
+            self.send_header("Content-Length", str(len(raw)))
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.send_header("Content-Security-Policy", "default-src 'self'; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'")
+            self.end_headers()
+            self.wfile.write(raw)
 
-    def log_message(self, format_string, *args):
-        return
+        def do_GET(self):
+            if not self.allowed_host():
+                return self.send_data(403, {"error": "host rejected"})
+            path = urlsplit(self.path).path
+            if path == "/health":
+                return self.send_data(200, {"service": role, "timestamp": utc(), "integrity": store.verify()})
+            if role == "dashboard" and path == "/status":
+                snap = store.snapshot()
+                return self.send_data(200 if snap["integrity"]["valid"] else 503, {
+                    "timestamp": utc(), "integrity": snap["integrity"],
+                    "revision": snap["revision"],
+                    "status": [{"sn": k["serial"], "name": k["name"],
+                                "dataKeys": sorted(k["data"]), "linkCount": len(k["links"])}
+                               for k in snap["kugeln"]]})
+            if role == "dashboard" and path in ("/", "/documents"):
+                return self.send_data(200, HTML, "text/html; charset=utf-8")
+            if role == "dashboard" and path == "/app.js":
+                return self.send_data(200, JS, "application/javascript; charset=utf-8")
+            if role == "dashboard" and path == "/events":
+                self.send_response(200)
+                self.send_header("Content-Type", "text/event-stream")
+                self.send_header("Cache-Control", "no-store")
+                self.end_headers()
+                last = None
+                try:
+                    while not self.server.stop_event.is_set():
+                        v = store.verify()
+                        revision = v.get("head", "invalid")
+                        if revision != last:
+                            self.wfile.write(("data: " + canonical(v) + "\n\n").encode())
+                            last = revision
+                        else:
+                            self.wfile.write(b": heartbeat\n\n")
+                        self.wfile.flush()
+                        self.server.stop_event.wait(5)
+                except (OSError, ConnectionError):
+                    pass
+                return
+            if role == "dashboard" and path in ("/api/state", "/api/export"):
+                return self.send_data(200, store.snapshot())
+            if role == "evidence" and path == "/api/evidence":
+                return self.send_data(200, store.snapshot())
+            if role == "github" and path == "/api/github":
+                s = store.snapshot()
+                return self.send_data(200, {"integrity": s["integrity"], "repositories": [e for e in s["cards"] if e["kind"] == "github"]})
+            return self.send_data(404, {"error": "not found"})
 
-
-def create_server(port=8765, database_path=None):
-    if database_path is None:
-        database_path = Path.home() / '.ava' / 'interconnect-live.sqlite3'
-    database_path = Path(database_path)
-    database_path.parent.mkdir(parents=True, exist_ok=True)
-    registry = KugelRegistry(str(database_path))
-    try:
-        return InterconnectHTTPServer(('127.0.0.1', port), registry)
-    except Exception:
-        registry.close()
-        raise
+        def do_POST(self):
+            origin = self.headers.get("Origin")
+            if (role != "dashboard" or not self.allowed_host() or
+                origin not in ("http://" + self.headers.get("Host", ""), None) or
+                self.headers.get("X-AVA-Local") != "1" or
+                self.headers.get("Content-Type") != "application/json"):
+                return self.send_data(403, {"error": "local same-origin JSON only"})
+            path = urlsplit(self.path).path
+            if path not in ("/api/note", "/api/link", "/api/kugel"):
+                return self.send_data(404, {"error": "not found"})
+            try:
+                n = int(self.headers.get("Content-Length", "0"))
+                if not 0 < n <= 8192:
+                    raise ValueError("invalid body size")
+                obj = json.loads(self.rfile.read(n))
+                if not isinstance(obj, dict):
+                    raise ValueError("object required")
+                serial = obj.get("serial")
+                if path == "/api/note":
+                    value = obj.get("text")
+                    if not isinstance(value, str) or not value.strip() or len(value) > 2000:
+                        raise ValueError("invalid note")
+                    h = store.append(serial, "note", "manual", "user_input", {"text": value})
+                elif path == "/api/kugel":
+                    if set(obj) - {"serial", "patch", "target"}:
+                        raise ValueError("unexpected field")
+                    h = store.append(serial, "kugel_update", "manual", "user_input", {"patch": obj.get("patch"), "target": obj.get("target")})
+                else:
+                    target = obj.get("target")
+                    if not isinstance(target, str) or not SERIAL.fullmatch(target):
+                        raise ValueError("invalid target")
+                    h = store.append(serial, "link", "manual", "user_input", {"target": target})
+                return self.send_data(201, {"hash": h})
+            except (ValueError, TypeError):
+                return self.send_data(400, {"error": "invalid input or missing link target"})
+            except RuntimeError:
+                return self.send_data(409, {"error": "integrity failure"})
+    return Handler
 
 
 def main():
-    parser = argparse.ArgumentParser(description='Run the local AVA Interconnect Live dashboard.')
-    parser.add_argument('--port', type=int, default=8765)
-    parser.add_argument(
-        '--database',
-        type=Path,
-        default=Path.home() / '.ava' / 'interconnect-live.sqlite3',
-    )
-    args = parser.parse_args()
-    server = create_server(args.port, args.database)
-    print('AVA Interconnect Live: http://127.0.0.1:{0}'.format(server.server_port))
+    root = Path(os.environ.get("LOCALAPPDATA", str(Path.home()))) / "AVA-Interconnect"
+    root.mkdir(parents=True, exist_ok=True)
+    store = Store(root / "events.sqlite3")
+    if not store.verify()["valid"]:
+        raise SystemExit("Integrity failure; refusing startup.")
+    if store.verify()["count"] == 0:
+        for i, module in enumerate(MODULES, 1):
+            store.append("01610-%04d" % i, "module", "unknown", "registry", {"module": module, "execution": "not_verified"})
+    stop = threading.Event()
+    servers = []
     try:
-        server.serve_forever()
+        for port, role in zip(PORTS, ("dashboard", "evidence", "github")):
+            server = ThreadingHTTPServer(("127.0.0.1", port), handler(store, role))
+            server.stop_event = stop
+            servers.append(server)
+        for server in servers:
+            threading.Thread(target=server.serve_forever, daemon=True).start()
+        token = os.environ.get("AVA_GITHUB_READ_TOKEN", "")
+        threading.Thread(target=periodic, args=(store, stop, lambda s: github_check(s, token), 900), daemon=True).start()
+        threading.Thread(target=periodic, args=(store, stop, windows_check, 60), daemon=True).start()
+        print("AVA dashboard: http://127.0.0.1:8765", flush=True)
+        while not stop.wait(1):
+            pass
     except KeyboardInterrupt:
         pass
     finally:
-        server.server_close()
-        server.registry.close()
+        stop.set()
+        for server in servers:
+            server.server_close()
 
 
-if __name__ == '__main__':
+if __name__ == "__main__":
     main()

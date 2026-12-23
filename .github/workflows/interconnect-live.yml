@@ -1,0 +1,28 @@
+name: AVA Interconnect focused tests
+on:
+  push:
+    branches:
+      - ava/interconnect-live-01610
+    paths:
+      - 'examples/interconnect-live/**'
+      - '.github/workflows/interconnect-live.yml'
+  pull_request:
+    paths:
+      - 'examples/interconnect-live/**'
+      - '.github/workflows/interconnect-live.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  test:
+    strategy:
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m unittest discover -s examples/interconnect-live -p test_server.py -v
