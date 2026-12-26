@@ -188,7 +188,15 @@ test('AVA WLAN TANGLE SENSOR script should define defensive WLAN collection outp
 	assert.ok(wlanSensorScriptContents.includes("arp -a"));
 	assert.ok(wlanSensorScriptContents.includes("Get-NetNeighbor -AddressFamily IPv4"));
 	assert.ok(wlanSensorScriptContents.includes("ava_wlan_guardian_v1.html"));
-	assert.ok(wlanSensorScriptContents.includes("AVA_WLAN_GUARDIAN_V1"));
+	assert.ok(wlanSensorScriptContents.includes("AVA_WLAN_GUARDIAN_V1_1"));
+	assert.ok(wlanSensorScriptContents.includes("[ValidateRange(10, 86400)]"));
+	assert.ok(wlanSensorScriptContents.includes("ava_wlan_admin_policy.json"));
+	assert.ok(wlanSensorScriptContents.includes("'LOCAL_DEFENSIVE_READ_ONLY'"));
+	assert.ok(wlanSensorScriptContents.includes("'monitor_mode'"));
+	assert.ok(wlanSensorScriptContents.includes("'deauthentication'"));
+	assert.ok(wlanSensorScriptContents.includes("'credential_cracking'"));
+	assert.ok(wlanSensorScriptContents.includes("Authentifizierung"));
+	assert.ok(wlanSensorScriptContents.includes("Verschlüsselung"));
 });
 
 test('AVA CORE STACK script should exist', () => {

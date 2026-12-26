@@ -1,6 +1,6 @@
 #requires -RunAsAdministrator
 <#
-AVA WLAN TANGLE SENSOR v1
+AVA WLAN TANGLE SENSOR v1.1
 Defensiv / Lokal / Read-Only
 
 - Sichtbare WLANs via netsh
@@ -21,6 +21,7 @@ param(
 	[switch]$Loop,
 	[switch]$InstallTask,
 	[switch]$RemoveTask,
+	[ValidateRange(10, 86400)]
 	[int]$IntervalSeconds = 60
 )
 
@@ -42,12 +43,39 @@ $BaselinePath = Join-Path $StateDir 'wlan_baseline.json'
 $PortalHtml = Join-Path $ReportDir 'ava_wlan_guardian_v1.html'
 $SnapshotJson = Join-Path $ReportDir 'ava_wlan_snapshot_latest.json'
 $AnalysisJson = Join-Path $ReportDir 'ava_wlan_analysis_latest.json'
+$AdminPolicyPath = Join-Path $StateDir 'ava_wlan_admin_policy.json'
+
+$AvaAdminPolicy = [ordered]@{
+	version            = '1.1'
+	mode               = 'LOCAL_DEFENSIVE_READ_ONLY'
+	admin_required     = $true
+	allowed_operations = @(
+		'visible_wifi_inventory'
+		'local_adapter_inventory'
+		'local_neighbor_cache_read'
+		'local_jsonl_logging'
+		'local_html_report'
+	)
+	denied_operations  = @(
+		'active_network_scanning'
+		'packet_injection'
+		'monitor_mode'
+		'deauthentication'
+		'credential_cracking'
+		'remote_system_access'
+	)
+}
 
 function Ensure-Dirs {
 	foreach ($d in @($Root, $LogDir, $StateDir, $ReportDir)) {
 		if (-not (Test-Path -LiteralPath $d)) {
 			New-Item -ItemType Directory -Path $d -Force | Out-Null
 		}
+	}
+
+	if (-not (Test-Path -LiteralPath $AdminPolicyPath)) {
+		$AvaAdminPolicy | ConvertTo-Json -Depth 5 |
+			Set-Content -LiteralPath $AdminPolicyPath -Encoding UTF8
 	}
 }
 
@@ -136,11 +164,11 @@ function Get-WlanNetworksSafe {
 			$currentAuth = $null
 			$currentEncrypt = $null
 		}
-		elseif ($l -match '^Authentication\s+:\s+(.*)$') {
-			$currentAuth = $Matches[1]
+		elseif ($l -match '^(Authentication|Authentifizierung)\s+:\s+(.*)$') {
+			$currentAuth = $Matches[2]
 		}
-		elseif ($l -match '^Encryption\s+:\s+(.*)$') {
-			$currentEncrypt = $Matches[1]
+		elseif ($l -match '^(Encryption|Verschlüsselung)\s+:\s+(.*)$') {
+			$currentEncrypt = $Matches[2]
 		}
 		elseif ($l -match '^BSSID\s+\d+\s+:\s+(.*)$') {
 			$items.Add([pscustomobject]@{
@@ -158,14 +186,14 @@ function Get-WlanNetworksSafe {
 				$items[$items.Count - 1].Signal = $Matches[1]
 			}
 		}
-		elseif ($l -match '^Radio type\s+:\s+(.*)$') {
+		elseif ($l -match '^(Radio type|Funktyp)\s+:\s+(.*)$') {
 			if ($items.Count -gt 0) {
-				$items[$items.Count - 1].RadioType = $Matches[1]
+				$items[$items.Count - 1].RadioType = $Matches[2]
 			}
 		}
-		elseif ($l -match '^Channel\s+:\s+(.*)$') {
+		elseif ($l -match '^(Channel|Kanal)\s+:\s+(.*)$') {
 			if ($items.Count -gt 0) {
-				$items[$items.Count - 1].Channel = $Matches[1]
+				$items[$items.Count - 1].Channel = $Matches[2]
 			}
 		}
 	}
@@ -247,7 +275,8 @@ function New-Snapshot {
 		time     = (Get-Date).ToString('o')
 		computer = $env:COMPUTERNAME
 		user     = $env:USERNAME
-		mode     = 'LOCAL_DEFENSIVE_READ_ONLY'
+		mode     = $AvaAdminPolicy.mode
+		policy   = $AvaAdminPolicy
 		network  = $network
 		wlan     = Get-WlanNetworksSafe
 	}
@@ -412,7 +441,7 @@ function New-Portal {
 <head>
 <meta charset="utf-8">
 <meta http-equiv="refresh" content="60">
-<title>AVA WLAN TANGLE SENSOR v1</title>
+<title>AVA WLAN TANGLE SENSOR v1.1</title>
 <style>
 body{font-family:Consolas,"Segoe UI",monospace;background:#05080c;color:#eaf6ff;padding:30px}
 .card{background:#0c1520dd;border:1px solid #17384f;padding:16px;margin:12px 0}
@@ -425,9 +454,10 @@ th{color:#22a7ff}
 </style>
 </head>
 <body>
-<div class="card"><b>AVA WLAN TANGLE SENSOR v1</b> · LOCAL / DEFENSIVE / READ-ONLY</div>
+<div class="card"><b>AVA WLAN TANGLE SENSOR v1.1</b> · LOCAL / DEFENSIVE / READ-ONLY</div>
 <div class="card"><div class="big status-$health">$health</div><div>Score: $score · Events: $($Analysis.event_count)</div></div>
 <div class="card"><b>Kernsatz:</b> $(HtmlEncode $Analysis.core_sentence)</div>
+<div class="card"><b>Admin-Policy:</b> $(HtmlEncode $AdminPolicyPath)</div>
 <div class="card"><b>Tangle Last Hash:</b><div class="hash">$(HtmlEncode $lastHash)</div></div>
 <div class="card"><h2>Ereignisse</h2><table><tbody><tr><th>Severity</th><th>Title</th><th>Message</th><th>Score</th><th>Time</th></tr>
 $($eventRows -join "`n")
@@ -462,7 +492,7 @@ function Invoke-AvaWlanGuardian {
 	$snapshot | ConvertTo-Json -Depth 30 | Set-Content -LiteralPath $SnapshotJson -Encoding UTF8
 	$analysis | ConvertTo-Json -Depth 30 | Set-Content -LiteralPath $AnalysisJson -Encoding UTF8
 
-	Write-Tangle -Type 'AVA_WLAN_GUARDIAN_V1' -Summary 'Lokaler WLAN Snapshot erstellt' -Data ([ordered]@{
+	Write-Tangle -Type 'AVA_WLAN_GUARDIAN_V1_1' -Summary 'Lokaler WLAN Snapshot erstellt' -Data ([ordered]@{
 		time        = $snapshot.time
 		computer    = $snapshot.computer
 		user        = $snapshot.user
@@ -473,7 +503,7 @@ function Invoke-AvaWlanGuardian {
 
 	New-Portal -Snapshot $snapshot -Analysis $analysis
 
-	Write-Host 'AVA WLAN TANGLE SENSOR abgeschlossen.' -ForegroundColor Green
+	Write-Host 'AVA WLAN TANGLE SENSOR v1.1 abgeschlossen.' -ForegroundColor Green
 	Write-Host "Score:  $($analysis.score)" -ForegroundColor Yellow
 	Write-Host "Events: $($analysis.event_count)" -ForegroundColor Yellow
 	Write-Host "Portal: $PortalHtml" -ForegroundColor Cyan
