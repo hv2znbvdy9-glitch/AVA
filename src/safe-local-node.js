@@ -1,7 +1,7 @@
 'use strict';
 
 const crypto = require('crypto');
-const {execFileSync} = require('child_process');
+const {execFile, execFileSync} = require('child_process');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
@@ -97,7 +97,7 @@ reason,
 };
 }
 
-function collectWindowsSecurityStatus() {
+function windowsSecurityCommand() {
 const script = [
 "$defender = try {",
 "$s = Get-MpComputerStatus -ErrorAction Stop",
@@ -109,28 +109,50 @@ const script = [
 "} catch { [ordered]@{ status = 'unknown'; reason = 'Firewall status query failed.' } }",
 "[ordered]@{ defender = $defender; firewall = $firewall } | ConvertTo-Json -Depth 6 -Compress",
 ].join('; ');
+return {
+args: ['-NoProfile', '-NonInteractive', '-Command', script],
+options: {
+	encoding: 'utf8',
+	timeout: 5000,
+	maxBuffer: 64 * 1024,
+	windowsHide: true,
+},
+};
+}
 
-try {
-const output = execFileSync('powershell.exe', [
-'-NoProfile',
-'-NonInteractive',
-'-Command',
-script,
-], {
-encoding: 'utf8',
-timeout: 5000,
-maxBuffer: 64 * 1024,
-windowsHide: true,
-});
+function parseWindowsSecurityStatus(output) {
 const status = JSON.parse(output);
 return {
 source: 'Windows PowerShell read-only local query',
 defender: status.defender,
 firewall: status.firewall,
 };
+}
+
+function collectWindowsSecurityStatus() {
+const {args, options} = windowsSecurityCommand();
+try {
+return parseWindowsSecurityStatus(execFileSync('powershell.exe', args, options));
 } catch {
 return unknownSecurityStatus('Windows security status query unavailable.');
 }
+}
+
+function collectWindowsSecurityStatusAsync() {
+const {args, options} = windowsSecurityCommand();
+return new Promise(resolve => {
+execFile('powershell.exe', args, options, (error, stdout) => {
+	if (error) {
+		resolve(unknownSecurityStatus('Windows security status query unavailable.'));
+		return;
+	}
+	try {
+		resolve(parseWindowsSecurityStatus(stdout));
+	} catch {
+		resolve(unknownSecurityStatus('Windows security status query unavailable.'));
+	}
+});
+});
 }
 
 function getSecurityStatus(provider, platform) {
@@ -147,6 +169,17 @@ return collectWindowsSecurityStatus();
 }
 
 return unknownSecurityStatus('Windows Defender and firewall status are only queried on Windows.');
+}
+
+function getSecurityStatusAsync(provider, platform) {
+if (typeof provider === 'function') {
+	return Promise.resolve().then(provider).catch(() =>
+		unknownSecurityStatus('Injected security status provider failed.'));
+}
+if (platform === 'win32') {
+	return collectWindowsSecurityStatusAsync();
+}
+return Promise.resolve(unknownSecurityStatus('Windows Defender and firewall status are only queried on Windows.'));
 }
 
 function buildSnapshot(nowProvider, options = {}) {
@@ -389,4 +422,4 @@ fs.writeFileSync(paths.portalHtml, html, 'utf8');
 return {snapshot, analysis, paths, tangleState};
 }
 
-module.exports = {runSafeLocalNode};
+module.exports = {runSafeLocalNode, getSecurityStatus, getSecurityStatusAsync};
