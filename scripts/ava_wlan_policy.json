@@ -1,0 +1,48 @@
+{
+  "version": "1.1",
+  "mode": "LOCAL_DEFENSIVE_READ_ONLY",
+  "scope": "local",
+  "admin_required": true,
+  "monitoring": {
+    "interval_seconds": {
+      "minimum": 10,
+      "maximum": 86400,
+      "default": 60
+    },
+    "collection": "passive_visible_network_inventory",
+    "reporting": "local_jsonl_and_html"
+  },
+  "allowed_operations": [
+    "visible_wifi_inventory",
+    "local_adapter_inventory",
+    "local_neighbor_cache_read",
+    "local_jsonl_logging",
+    "local_html_report"
+  ],
+  "excluded_operations": [
+    "active_network_scanning",
+    "packet_injection",
+    "monitor_mode",
+    "deauthentication",
+    "credential_cracking",
+    "remote_system_access"
+  ],
+  "german_wlan_labels": {
+    "authentication": [
+      "Authentication",
+      "Authentifizierung"
+    ],
+    "encryption": [
+      "Encryption",
+      "Verschlüsselung"
+    ],
+    "radio_type": [
+      "Radio type",
+      "Funktyp"
+    ],
+    "channel": [
+      "Channel",
+      "Kanal"
+    ]
+  }
+}

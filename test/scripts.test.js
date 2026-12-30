@@ -55,6 +55,7 @@ const safeLocalScriptPath = path.join(__dirname, '..', 'scripts', 'Ava314SafeLoc
 const safeLocalScriptContents = fs.readFileSync(safeLocalScriptPath, 'utf8');
 const wlanSensorScriptPath = path.join(__dirname, '..', 'scripts', 'AVA_WLAN_TANGLE_SENSOR.ps1');
 const wlanSensorScriptContents = fs.readFileSync(wlanSensorScriptPath, 'utf8');
+const wlanPolicyPath = path.join(__dirname, '..', 'scripts', 'ava_wlan_policy.json');
 const coreStackScriptPath = path.join(__dirname, '..', 'scripts', 'AvaCoreStack.ps1');
 const coreStackScriptContents = fs.readFileSync(coreStackScriptPath, 'utf8');
 const spywareRiskAuditScriptPath = path.join(__dirname, '..', 'scripts', 'AVA_SPYWARE_RISK_AUDIT.ps1');
@@ -197,6 +198,29 @@ test('AVA WLAN TANGLE SENSOR script should define defensive WLAN collection outp
 	assert.ok(wlanSensorScriptContents.includes("'credential_cracking'"));
 	assert.ok(wlanSensorScriptContents.includes("Authentifizierung"));
 	assert.ok(wlanSensorScriptContents.includes("Verschlüsselung"));
+	assert.ok(wlanSensorScriptContents.includes("Funktyp"));
+	assert.ok(wlanSensorScriptContents.includes("Kanal"));
+});
+
+test('AVA WLAN sensor should include a documented local JSON policy', () => {
+	assert.ok(fs.existsSync(wlanPolicyPath));
+	const policy = JSON.parse(fs.readFileSync(wlanPolicyPath, 'utf8'));
+	assert.strictEqual(policy.mode, 'LOCAL_DEFENSIVE_READ_ONLY');
+	assert.strictEqual(policy.scope, 'local');
+	assert.strictEqual(policy.monitoring.interval_seconds.minimum, 10);
+	assert.strictEqual(policy.monitoring.interval_seconds.maximum, 86400);
+	assert.strictEqual(policy.monitoring.interval_seconds.default, 60);
+	assert.ok(policy.allowed_operations.includes('visible_wifi_inventory'));
+	assert.ok(policy.allowed_operations.includes('local_jsonl_logging'));
+	assert.ok(policy.allowed_operations.includes('local_html_report'));
+	assert.ok(policy.excluded_operations.includes('monitor_mode'));
+	assert.ok(policy.excluded_operations.includes('deauthentication'));
+	assert.ok(policy.excluded_operations.includes('credential_cracking'));
+	assert.ok(policy.excluded_operations.includes('remote_system_access'));
+	assert.deepStrictEqual(policy.german_wlan_labels.authentication, ['Authentication', 'Authentifizierung']);
+	assert.deepStrictEqual(policy.german_wlan_labels.encryption, ['Encryption', 'Verschlüsselung']);
+	assert.deepStrictEqual(policy.german_wlan_labels.radio_type, ['Radio type', 'Funktyp']);
+	assert.deepStrictEqual(policy.german_wlan_labels.channel, ['Channel', 'Kanal']);
 });
 
 test('AVA CORE STACK script should exist', () => {

@@ -44,6 +44,7 @@ $PortalHtml = Join-Path $ReportDir 'ava_wlan_guardian_v1.html'
 $SnapshotJson = Join-Path $ReportDir 'ava_wlan_snapshot_latest.json'
 $AnalysisJson = Join-Path $ReportDir 'ava_wlan_analysis_latest.json'
 $AdminPolicyPath = Join-Path $StateDir 'ava_wlan_admin_policy.json'
+$PolicyTemplatePath = Join-Path (Split-Path -Parent $PSCommandPath) 'ava_wlan_policy.json'
 
 $AvaAdminPolicy = [ordered]@{
 	version            = '1.1'
@@ -64,6 +65,21 @@ $AvaAdminPolicy = [ordered]@{
 		'credential_cracking'
 		'remote_system_access'
 	)
+}
+
+if (Test-Path -LiteralPath $PolicyTemplatePath) {
+	try {
+		$localPolicy = Get-Content -LiteralPath $PolicyTemplatePath -Raw | ConvertFrom-Json
+		if ($localPolicy.mode -eq 'LOCAL_DEFENSIVE_READ_ONLY') {
+			$AvaAdminPolicy.version = [string]$localPolicy.version
+			$AvaAdminPolicy.mode = [string]$localPolicy.mode
+			$AvaAdminPolicy.admin_required = [bool]$localPolicy.admin_required
+			$AvaAdminPolicy.allowed_operations = @($localPolicy.allowed_operations)
+			$AvaAdminPolicy.denied_operations = @($localPolicy.excluded_operations)
+		}
+	} catch {
+		# Keep the embedded read-only policy if the optional local policy is invalid.
+	}
 }
 
 function Ensure-Dirs {
