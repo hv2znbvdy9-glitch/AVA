@@ -1,0 +1,31 @@
+name: AVA State Engine
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - "ava/state_machine.py"
+      - "tests/test_state_machine.py"
+      - ".github/workflows/ava-state-engine.yml"
+  pull_request:
+    paths:
+      - "ava/state_machine.py"
+      - "tests/test_state_machine.py"
+      - ".github/workflows/ava-state-engine.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  state-engine-tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Run AVA state engine unit tests
+        run: python -m unittest discover -s tests -p "test_state_machine.py" -v
