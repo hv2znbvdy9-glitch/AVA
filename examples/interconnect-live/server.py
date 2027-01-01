@@ -169,17 +169,33 @@ def github_check(store, token=""):
     return 900
 
 
+def normalize_windows_snapshot(raw):
+    """Missing or malformed measurements are unknown, not disabled."""
+    if not isinstance(raw, dict):
+        return {"defender": None, "firewall": None}, "unknown"
+    defender = raw.get("defender")
+    if type(defender) is not bool:
+        defender = None
+    profiles = raw.get("firewall")
+    if (not isinstance(profiles, list) or not profiles or
+        any(not isinstance(p, dict) or not isinstance(p.get("Name"), str)
+            or not p["Name"] or type(p.get("Enabled")) is not bool
+            for p in profiles)):
+        profiles = None
+    return {"defender": defender, "firewall": profiles}, (
+        "measured" if defender is not None and profiles is not None else "unknown")
+
+
 def windows_check(store):
     data = {"defender": None, "firewall": None}
     if os.name == "nt":
-        command = "$ErrorActionPreference='Stop'; $d=Get-MpComputerStatus; $f=Get-NetFirewallProfile; [pscustomobject]@{defender=[bool]$d.RealTimeProtectionEnabled;firewall=@($f | Select-Object Name,Enabled)} | ConvertTo-Json -Compress -Depth 4"
+        command = "$ErrorActionPreference='Stop'; $d=$null; $f=$null; try { $d=(Get-MpComputerStatus).RealTimeProtectionEnabled } catch {}; try { $f=@(Get-NetFirewallProfile | Select-Object Name,Enabled) } catch {}; [pscustomobject]@{defender=$d;firewall=$f} | ConvertTo-Json -Compress -Depth 4"
         try:
             system_root = os.environ.get("SystemRoot", r"C:\Windows")
             exe = str(Path(system_root) / "System32/WindowsPowerShell/v1.0/powershell.exe")
             result = subprocess.run([exe, "-NoProfile", "-NonInteractive", "-Command", command],
                                     capture_output=True, text=True, timeout=25, check=True)
-            data = json.loads(result.stdout)
-            state = "measured"
+            data, state = normalize_windows_snapshot(json.loads(result.stdout))
         except (OSError, subprocess.SubprocessError, ValueError):
             state = "unknown"
     else:
@@ -204,11 +220,11 @@ body{background:#07101b;color:#e5f5ff;font:16px system-ui;margin:0;padding:24px}
 
 JS = """'use strict';
 const $=id=>document.getElementById(id); let snapshot=null;
-function render(){if(!snapshot)return;const q=$('query').value.toLowerCase();$('cards').replaceChildren();for(const e of snapshot.cards){if(!JSON.stringify(e).toLowerCase().includes(q))continue;const card=document.createElement('article');card.className='card';const h=document.createElement('h3');const b=document.createElement('span');b.className='ball '+e.state;h.append(b,document.createTextNode(e.serial));const p=document.createElement('p');const age=(Date.now()-Date.parse(e.timestamp))/1000;const stale=(e.kind==='github'&&age>1800)||(e.kind==='snapshot'&&age>180);if(stale)b.className='ball unknown';p.textContent=e.kind+' · '+(stale?'stale / unknown':e.state)+' · '+e.source;const t=document.createElement('small');t.textContent=e.timestamp;const d=document.createElement('pre');d.textContent=JSON.stringify(e.data,null,2);card.append(h,p,t,d);$('cards').append(card)}$('integrity').textContent=snapshot.integrity.valid?'AVE: Hashkette gültig · '+snapshot.integrity.count+' Ereignisse':'AVE: Integritätsfehler – Schreibstopp';$('registry').textContent=JSON.stringify((snapshot.kugeln||[]).filter(k=>JSON.stringify(k).toLowerCase().includes(q)),null,2);$('links').textContent=JSON.stringify(snapshot.links,null,2);$('recent').textContent=snapshot.recent.slice(-10).reverse().map(e=>e.timestamp+' '+e.serial+' '+e.kind+' '+e.state).join('\\n')}
-async function refresh(){try{const r=await fetch('/api/state',{cache:'no-store'});if(!r.ok)throw Error('HTTP '+r.status);snapshot=await r.json();render()}catch(e){$('connection').textContent='Datenabruf fehlgeschlagen: '+e.message}}
+function render(){if(!snapshot)return;const q=$('query').value.toLowerCase();$('cards').replaceChildren();for(const e of snapshot.cards){if(!JSON.stringify(e).toLowerCase().includes(q))continue;const card=document.createElement('article');card.className='card';const h=document.createElement('h3');const b=document.createElement('span');b.className='ball '+e.state;h.append(b,document.createTextNode(e.serial));const p=document.createElement('p');const age=(Date.now()-Date.parse(e.timestamp))/1000;const measuredKind=e.kind==='github'||e.kind==='snapshot';const stale=measuredKind&&(!Number.isFinite(age)||age<0||(e.kind==='github'&&age>1800)||(e.kind==='snapshot'&&age>180));if(stale)b.className='ball unknown';p.textContent=e.kind+' · '+(stale?'stale / unknown':e.state)+' · '+e.source;const t=document.createElement('small');t.textContent=e.timestamp;const d=document.createElement('pre');d.textContent=JSON.stringify(e.data,null,2);card.append(h,p,t,d);$('cards').append(card)}$('integrity').textContent=snapshot.integrity.valid?'AVE: Hashkette gültig · '+snapshot.integrity.count+' Ereignisse':'AVE: Integritätsfehler – Schreibstopp';$('registry').textContent=JSON.stringify((snapshot.kugeln||[]).filter(k=>JSON.stringify(k).toLowerCase().includes(q)),null,2);$('links').textContent=JSON.stringify(snapshot.links,null,2);$('recent').textContent=snapshot.recent.slice(-10).reverse().map(e=>e.timestamp+' '+e.serial+' '+e.kind+' '+e.state).join('\\n')}
+let refreshing=false;async function refresh(){if(refreshing)return;refreshing=true;try{const r=await fetch('/api/state',{cache:'no-store'});if(!r.ok)throw Error('HTTP '+r.status);snapshot=await r.json();render()}catch(e){$('connection').textContent='Datenabruf fehlgeschlagen: '+e.message}finally{refreshing=false}}
 $('query').oninput=render;const stream=new EventSource('/events');stream.onopen=()=>{$('connection').textContent='Lokaler Ereignisstrom verbunden';refresh()};stream.onmessage=refresh;stream.onerror=()=>{$('connection').textContent='Ereignisstrom unterbrochen – Wiederverbindung läuft'};
 for(const kind of ['note','link','kugel']){$(kind).onsubmit=async e=>{e.preventDefault();try{const data=Object.fromEntries(new FormData(e.target));if(kind==='kugel'){data.patch=JSON.parse(data.patch);if(!data.target)delete data.target}const r=await fetch('/api/'+kind,{method:'POST',headers:{'Content-Type':'application/json','X-AVA-Local':'1'},body:JSON.stringify(data)});const result=await r.json();if(!r.ok)throw Error(result.error);$('notice').textContent='Gespeichert: '+result.hash;e.target.reset();refresh()}catch(err){$('notice').textContent=err.message}}}
-refresh();"""
+setInterval(render,5000);setInterval(refresh,15000);refresh();"""
 
 
 def handler(store, role):
@@ -238,7 +254,8 @@ def handler(store, role):
                 return self.send_data(403, {"error": "host rejected"})
             path = urlsplit(self.path).path
             if path == "/health":
-                return self.send_data(200, {"service": role, "timestamp": utc(), "integrity": store.verify()})
+                integrity = store.verify()
+                return self.send_data(200 if integrity["valid"] else 503, {"service": role, "timestamp": utc(), "integrity": integrity})
             if role == "dashboard" and path == "/status":
                 snap = store.snapshot()
                 return self.send_data(200 if snap["integrity"]["valid"] else 503, {
