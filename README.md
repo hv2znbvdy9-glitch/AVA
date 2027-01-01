@@ -170,3 +170,5 @@ Health and snapshot responses expose freshness independently of SSE. Maximum age
 Notes use an exclusive per-write lock and a same-directory temporary file, synced before replacement. Stale writers must restart rather than overwrite newer history. A crash may leave a lock or temporary file; inspect and back up the store before manual recovery. Directory metadata durability and Windows filesystem behavior still require validation. Use one service instance per store.
 
 Optional: set `AVA_NOTES_CHECKPOINT_PATH` to an independently protected JSON file containing a known-good positive `serial` and corresponding lowercase SHA-256 `hash`. Startup rejects a mismatch or shorter history. The service does not create, advance, or establish trust in this checkpoint. Rollback after that checkpoint remains possible. Retention and backups remain operator responsibilities.
+
+SIGINT/SIGTERM stop polling and close HTTP/SSE listeners, with a five-second connection drain limit. In-flight upstream reads may finish within their own timeout. Incomplete final notes records are rejected, not silently repaired. No public bind, autostart, external AI adapter or GitHub writes are added.

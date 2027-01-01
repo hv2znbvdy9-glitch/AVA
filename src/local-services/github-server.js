@@ -161,7 +161,7 @@ function createGithubServer(options = {}) {
 		startPolling();
 	}
 
-	return {server, pollNow, startPolling, stopPolling, get snapshot() { return currentSnapshot(); }, repository};
+	return {server, pollNow, startPolling, stopPolling, events, get snapshot() { return currentSnapshot(); }, repository};
 }
 
 module.exports = {createGithubServer, fetchRepository, parseRepository};

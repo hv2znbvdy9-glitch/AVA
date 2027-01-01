@@ -61,6 +61,9 @@ function createStore(filePath, checkpointPath) {
 	if (fs.existsSync(filePath)) {
 		const contents = fs.readFileSync(filePath);
 		persisted = contents;
+		if (contents.length && contents[contents.length - 1] !== 10) {
+			throw new Error('Notes store has an incomplete final line');
+		}
 		if (contents.length > MAX_STORE_BYTES) {
 			throw new Error('Notes store exceeds the 5 MiB limit');
 		}

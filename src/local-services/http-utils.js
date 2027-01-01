@@ -85,7 +85,11 @@ function createSseHub() {
 		return true;
 	}
 
-	return {connect, publish, get clientCount() { return clients.size; }};
+	function close() {
+		for (const client of clients) client.end();
+	}
+
+	return {connect, publish, close, get clientCount() { return clients.size; }};
 }
 
 function createHttpServer(handler) {

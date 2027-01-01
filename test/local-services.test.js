@@ -233,7 +233,29 @@ async function main() {
 		} finally { fs.rmSync(root, {recursive: true, force: true}); }
 	});
 
-	console.log('\n7 focused tests completed');
+	await test('shutdown stops all listeners and closes SSE', async () => {
+		const {startLocalServices, stopLocalServices} = require('../src/local-services');
+		const root = fs.mkdtempSync(path.join(os.tmpdir(), 'ava-shutdown-'));
+		const services = await startLocalServices({notesPort: 0, githubPort: 0, securityPort: 0,
+			notes: {filePath: path.join(root, 'notes.jsonl')},
+			github: {startPolling: false}, security: {startPolling: false}});
+		let stream;
+		try {
+			await new Promise((resolve, reject) => {
+				stream = http.get({host: '127.0.0.1', port: services[0].service.server.address().port,
+					path: '/api/events'}, response => { response.once('data', resolve); response.resume(); });
+				stream.on('error', reject);
+			});
+			await stopLocalServices(services);
+			assert.ok(services.every(({service}) => !service.server.listening));
+		} finally {
+			stream?.destroy();
+			await stopLocalServices(services);
+			fs.rmSync(root, {recursive: true, force: true});
+		}
+	});
+
+	console.log('\n8 focused tests completed');
 }
 
 main().catch(error => {

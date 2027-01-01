@@ -95,7 +95,7 @@ function createSecurityServer(options = {}) {
 		startPolling();
 	}
 
-	return {server, pollNow, startPolling, stopPolling, get snapshot() { return currentSnapshot(); }};
+	return {server, pollNow, startPolling, stopPolling, events, get snapshot() { return currentSnapshot(); }};
 }
 
 module.exports = {createSecurityServer};
