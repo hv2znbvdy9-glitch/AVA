@@ -2,6 +2,7 @@
 
 const {getSecurityStatusAsync} = require('../safe-local-node');
 const {
+	snapshotFreshness,
 	createHttpServer,
 	createSseHub,
 	sendJson,
@@ -16,6 +17,10 @@ function createSecurityServer(options = {}) {
 	const events = createSseHub();
 	let snapshot = {status: 'pending', collectedAt: null, source: 'not collected', defender: {status: 'unknown'}, firewall: {status: 'unknown'}};
 	let inFlight = null;
+	const now = options.now || Date.now;
+	function currentSnapshot() {
+		return {...snapshot, ...snapshotFreshness(snapshot.collectedAt, intervalMs, now())};
+	}
 
 	function pollNow() {
 		if (inFlight) {
@@ -26,14 +31,23 @@ function createSecurityServer(options = {}) {
 				defender: {status: 'unknown', reason: 'Security status query unavailable.'},
 				firewall: {status: 'unknown', reason: 'Security status query unavailable.'},
 			})).then(status => {
+			status = status || {};
+			const defender = status.defender || {status: 'unknown'};
+			const firewall = status.firewall || {status: 'unknown'};
+			const known = ['enabled', 'disabled'].includes(defender.status) &&
+				typeof defender.real_time_protection_enabled === 'boolean' &&
+				typeof defender.antivirus_enabled === 'boolean' &&
+				firewall.status === 'available' && Array.isArray(firewall.profiles) &&
+				['Domain', 'Private', 'Public'].every(name => firewall.profiles.some(profile =>
+					profile && profile.Name === name && typeof profile.Enabled === 'boolean'));
 			snapshot = {
-				status: 'ok',
-				collectedAt: new Date().toISOString(),
+				status: known ? 'ok' : 'unknown',
+				collectedAt: new Date(now()).toISOString(),
 				source: typeof status.source === 'string' ? status.source : 'unknown source',
 				defender: status.defender || {status: 'unknown'},
 				firewall: status.firewall || {status: 'unknown'},
 			};
-			events.publish('snapshot', snapshot);
+			events.publish('snapshot', currentSnapshot());
 			return snapshot;
 		}).finally(() => {
 			inFlight = null;
@@ -44,11 +58,11 @@ function createSecurityServer(options = {}) {
 	const server = createHttpServer((request, response) => {
 		const pathname = new URL(request.url || '/', 'http://127.0.0.1').pathname;
 		if (request.method === 'GET' && pathname === '/health') {
-			sendJson(response, 200, {service: 'ava-security-read-only', status: snapshot.status});
+			sendJson(response, 200, {service: 'ava-security-read-only', status: snapshot.status, ...snapshotFreshness(snapshot.collectedAt, intervalMs, now())});
 			return;
 		}
 		if (request.method === 'GET' && pathname === '/api/snapshot') {
-			sendJson(response, 200, snapshot);
+			sendJson(response, 200, currentSnapshot());
 			return;
 		}
 		if (request.method === 'GET' && pathname === '/api/events') {
@@ -81,7 +95,7 @@ function createSecurityServer(options = {}) {
 		startPolling();
 	}
 
-	return {server, pollNow, startPolling, stopPolling, get snapshot() { return snapshot; }};
+	return {server, pollNow, startPolling, stopPolling, events, get snapshot() { return currentSnapshot(); }};
 }
 
 module.exports = {createSecurityServer};

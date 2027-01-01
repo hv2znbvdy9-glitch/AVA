@@ -52,13 +52,18 @@ function hashPayload(payload) {
 	return crypto.createHash('sha256').update(JSON.stringify(payload), 'utf8').digest('hex');
 }
 
-function createStore(filePath) {
+function createStore(filePath, checkpointPath) {
 	let entries = [];
 	let previousHash = null;
 	let storeBytes = 0;
+	let persisted = null;
 
 	if (fs.existsSync(filePath)) {
 		const contents = fs.readFileSync(filePath);
+		persisted = contents;
+		if (contents.length && contents[contents.length - 1] !== 10) {
+			throw new Error('Notes store has an incomplete final line');
+		}
 		if (contents.length > MAX_STORE_BYTES) {
 			throw new Error('Notes store exceeds the 5 MiB limit');
 		}
@@ -99,6 +104,46 @@ function createStore(filePath) {
 		}
 	}
 
+	if (checkpointPath) {
+		const checkpoint = JSON.parse(fs.readFileSync(checkpointPath, 'utf8'));
+		if (!Number.isSafeInteger(checkpoint.serial) || checkpoint.serial < 1 ||
+			typeof checkpoint.hash !== 'string' || !/^[a-f0-9]{64}$/.test(checkpoint.hash) ||
+			entries[checkpoint.serial - 1]?.hash !== checkpoint.hash) {
+			throw new Error('Trusted checkpoint mismatch');
+		}
+	}
+
+	function persistAtomically(line) {
+		fs.mkdirSync(path.dirname(filePath), {recursive: true});
+		const lockPath = filePath + '.lock';
+		const lock = fs.openSync(lockPath, 'wx', 0o600);
+		const tempPath = filePath + '.' + crypto.randomBytes(16).toString('hex') + '.tmp';
+		let temp;
+		try {
+			const current = fs.existsSync(filePath) ? fs.readFileSync(filePath) : null;
+			if ((current === null) !== (persisted === null) ||
+				(current !== null && !current.equals(persisted))) {
+				throw Object.assign(new Error('Notes store changed externally; restart required'), {statusCode: 409});
+			}
+			const next = Buffer.concat([persisted || Buffer.alloc(0), Buffer.from(line, 'utf8')]);
+			temp = fs.openSync(tempPath, 'wx', 0o600);
+			fs.writeFileSync(temp, next);
+			fs.fsyncSync(temp);
+			fs.closeSync(temp);
+			temp = undefined;
+			fs.renameSync(tempPath, filePath);
+			persisted = next;
+		} finally {
+			try {
+				if (temp !== undefined) fs.closeSync(temp);
+				if (fs.existsSync(tempPath)) fs.unlinkSync(tempPath);
+			} finally {
+				fs.closeSync(lock);
+				fs.unlinkSync(lockPath);
+			}
+		}
+	}
+
 	return {
 		list() {
 			return entries.slice();
@@ -120,8 +165,7 @@ function createStore(filePath) {
 			if (storeBytes + Buffer.byteLength(line) > MAX_STORE_BYTES) {
 				throw Object.assign(new Error('Notes store has reached its 5 MiB limit'), {statusCode: 507});
 			}
-			fs.mkdirSync(path.dirname(filePath), {recursive: true});
-			fs.appendFileSync(filePath, line, {encoding: 'utf8', mode: 0o600});
+			persistAtomically(line);
 			storeBytes += Buffer.byteLength(line);
 			entries.push(entry);
 			previousHash = entry.hash;
@@ -132,7 +176,7 @@ function createStore(filePath) {
 
 function createNotesServer(options = {}) {
 	const filePath = options.filePath || path.join(os.homedir(), '.ava-local', 'notes-chain.jsonl');
-	const store = createStore(filePath);
+	const store = createStore(filePath, options.checkpointPath || process.env.AVA_NOTES_CHECKPOINT_PATH);
 	const events = createSseHub();
 	const server = createHttpServer(async (request, response) => {
 		const pathname = new URL(request.url || '/', 'http://127.0.0.1').pathname;

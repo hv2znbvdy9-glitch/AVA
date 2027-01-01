@@ -38,8 +38,34 @@ async function startLocalServices(options = {}) {
 	return services;
 }
 
+async function stopLocalServices(services) {
+	await Promise.all(services.map(({service}) => {
+		service.stopPolling?.();
+		if (!service.server.listening) return Promise.resolve();
+		return new Promise(resolve => {
+			const timer = setTimeout(() => service.server.closeAllConnections(), 5000);
+			service.server.close(() => {
+				clearTimeout(timer);
+				resolve();
+			});
+			service.events?.close();
+		});
+	}));
+}
+
 if (require.main === module) {
 	startLocalServices().then(services => {
+		let stopping = false;
+		const stop = () => {
+			if (stopping) return;
+			stopping = true;
+			stopLocalServices(services).catch(error => {
+				console.error(error.message);
+				process.exitCode = 1;
+			});
+		};
+		process.once('SIGINT', stop);
+		process.once('SIGTERM', stop);
 		for (const {service, port} of services) {
 			console.log(`AVA local service: http://127.0.0.1:${port}`);
 		}
@@ -49,4 +75,4 @@ if (require.main === module) {
 	});
 }
 
-module.exports = {startLocalServices};
+module.exports = {startLocalServices, stopLocalServices};
