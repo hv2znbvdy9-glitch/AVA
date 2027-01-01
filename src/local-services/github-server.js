@@ -2,6 +2,7 @@
 
 const https = require('https');
 const {
+	snapshotFreshness,
 	createHttpServer,
 	createSseHub,
 	sendJson,
@@ -86,8 +87,12 @@ function createGithubServer(options = {}) {
 	const intervalMs = Math.max(MIN_POLL_INTERVAL_MS, Math.min(MAX_POLL_INTERVAL_MS, Number(options.intervalMs) || 5 * 60 * 1000));
 	const getRepository = options.fetchRepository || fetchRepository;
 	const events = createSseHub();
-	let snapshot = {status: repository ? 'pending' : 'not_configured', checkedAt: null, repository: null};
+	let snapshot = {status: repository ? 'pending' : 'not_configured', checkedAt: null, lastSuccessfulAt: null, repository: null};
 	let inFlight = null;
+	const now = options.now || Date.now;
+	function currentSnapshot() {
+		return {...snapshot, ...snapshotFreshness(snapshot.lastSuccessfulAt, intervalMs, now())};
+	}
 
 	async function pollNow() {
 		if (!repository) {
@@ -97,17 +102,18 @@ function createGithubServer(options = {}) {
 			return inFlight;
 		}
 		inFlight = Promise.resolve().then(() => getRepository(repository)).then(data => {
-			snapshot = {status: 'ok', checkedAt: new Date().toISOString(), repository: normalizeRepository(data, repository)};
-			events.publish('snapshot', snapshot);
+			snapshot = {status: 'ok', checkedAt: new Date(now()).toISOString(), lastSuccessfulAt: new Date(now()).toISOString(), repository: normalizeRepository(data, repository)};
+			events.publish('snapshot', currentSnapshot());
 			return snapshot;
 		}).catch(error => {
 			snapshot = {
 				status: 'error',
-				checkedAt: new Date().toISOString(),
+				checkedAt: new Date(now()).toISOString(),
+				lastSuccessfulAt: snapshot.lastSuccessfulAt,
 				repository: snapshot.repository,
 				error: String(error.message || 'GitHub polling failed').slice(0, 200),
 			};
-			events.publish('snapshot', snapshot);
+			events.publish('snapshot', currentSnapshot());
 			return snapshot;
 		}).finally(() => {
 			inFlight = null;
@@ -118,11 +124,11 @@ function createGithubServer(options = {}) {
 	const server = createHttpServer((request, response) => {
 		const pathname = new URL(request.url || '/', 'http://127.0.0.1').pathname;
 		if (request.method === 'GET' && pathname === '/health') {
-			sendJson(response, 200, {service: 'ava-github-read-only', status: snapshot.status, configured: Boolean(repository)});
+			sendJson(response, 200, {service: 'ava-github-read-only', status: snapshot.status, configured: Boolean(repository), ...snapshotFreshness(snapshot.lastSuccessfulAt, intervalMs, now())});
 			return;
 		}
 		if (request.method === 'GET' && pathname === '/api/snapshot') {
-			sendJson(response, 200, snapshot);
+			sendJson(response, 200, currentSnapshot());
 			return;
 		}
 		if (request.method === 'GET' && pathname === '/api/events') {
@@ -155,7 +161,7 @@ function createGithubServer(options = {}) {
 		startPolling();
 	}
 
-	return {server, pollNow, startPolling, stopPolling, get snapshot() { return snapshot; }, repository};
+	return {server, pollNow, startPolling, stopPolling, get snapshot() { return currentSnapshot(); }, repository};
 }
 
 module.exports = {createGithubServer, fetchRepository, parseRepository};

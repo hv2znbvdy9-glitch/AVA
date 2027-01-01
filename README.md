@@ -161,3 +161,12 @@ accidentally resolving an unrelated npm package with the common name `ava`.
 ## AVA Orbit · 01610–15769
 
 3D-Globus mit öffentlichen Stations-Bahndaten, SGP4-Positionen, Zeitauswahl und CSV-Export. Start: `npm run orbit:start`, dann <http://127.0.0.1:4173> öffnen. Windows: `scripts\START_AVA_ORBIT.cmd`. Ohne Administratorrechte oder API-Schlüssel. [Anleitung, Datenquellen und Grenzen](docs/ava-orbit.md).
+
+
+### Local services hardening (01610)
+
+Health and snapshot responses expose freshness independently of SSE. Maximum age is twice the polling interval. GitHub retains the last successful timestamp on request failure. Security status `ok` means the expected measurement fields were available, not that every protection is enabled; missing fields yield `unknown`.
+
+Notes use an exclusive per-write lock and a same-directory temporary file, synced before replacement. Stale writers must restart rather than overwrite newer history. A crash may leave a lock or temporary file; inspect and back up the store before manual recovery. Directory metadata durability and Windows filesystem behavior still require validation. Use one service instance per store.
+
+Optional: set `AVA_NOTES_CHECKPOINT_PATH` to an independently protected JSON file containing a known-good positive `serial` and corresponding lowercase SHA-256 `hash`. Startup rejects a mismatch or shorter history. The service does not create, advance, or establish trust in this checkpoint. Rollback after that checkpoint remains possible. Retention and backups remain operator responsibilities.

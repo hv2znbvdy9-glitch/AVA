@@ -127,7 +127,15 @@ function portFromEnvironment(name, fallback) {
 	return port;
 }
 
+function snapshotFreshness(timestamp, intervalMs, now = Date.now()) {
+	const age = timestamp ? now - Date.parse(timestamp) : NaN;
+	const valid = Number.isFinite(age) && age >= 0;
+	return {freshness: !valid ? 'unknown' : age > 2 * intervalMs ? 'stale' : 'fresh',
+		ageMs: valid ? age : null, maxAgeMs: 2 * intervalMs};
+}
+
 module.exports = {
+	snapshotFreshness,
 	createHttpServer,
 	createSseHub,
 	listenLoopback,

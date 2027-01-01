@@ -172,14 +172,15 @@ async function main() {
 			startPolling: false,
 			collectSecurityStatus: () => ({
 				source: 'test provider',
-				defender: {status: 'enabled'},
-				firewall: {status: 'available', profiles: [{Name: 'Domain', Enabled: true}]},
+				defender: {status: 'enabled', real_time_protection_enabled: true, antivirus_enabled: true},
+				firewall: {status: 'available', profiles: ['Domain', 'Private', 'Public'].map(Name => ({Name, Enabled: true}))},
 			}),
 		});
 		const port = await start(service);
 		try {
 			const snapshot = await service.pollNow();
 			assert.strictEqual(snapshot.source, 'test provider');
+			assert.strictEqual(snapshot.status, 'ok');
 			assert.strictEqual(snapshot.firewall.profiles[0].Enabled, true);
 			assert.strictEqual(JSON.parse((await request(port, '/api/snapshot')).body).defender.status, 'enabled');
 		} finally {
@@ -189,11 +190,50 @@ async function main() {
 			startPolling: false,
 			collectSecurityStatus: () => { throw new Error('unavailable'); },
 		}).pollNow();
-		assert.strictEqual(unavailable.status, 'ok');
+		assert.strictEqual(unavailable.status, 'unknown');
 		assert.strictEqual(unavailable.defender.status, 'unknown');
 	});
 
-	console.log('\n5 focused tests completed');
+	await test('freshness expires without SSE and failed GitHub polls preserve successful timestamp', async () => {
+		let clock = 1700000000000;
+		let fail = false;
+		const service = createGithubServer({repository: 'octocat/hello-world', startPolling: false,
+			intervalMs: 60000, now: () => clock, fetchRepository: async () => {
+				if (fail) throw new Error('offline');
+				return {full_name: 'octocat/hello-world', html_url: 'https://github.com/octocat/hello-world'};
+			}});
+		const port = await start(service);
+		try {
+			await service.pollNow();
+			assert.strictEqual(service.snapshot.freshness, 'fresh');
+			const last = service.snapshot.lastSuccessfulAt;
+			clock += 120001;
+			assert.strictEqual(JSON.parse((await request(port, '/api/snapshot')).body).freshness, 'stale');
+			fail = true;
+			await service.pollNow();
+			assert.strictEqual(service.snapshot.status, 'error');
+			assert.strictEqual(service.snapshot.lastSuccessfulAt, last);
+			assert.strictEqual(service.snapshot.freshness, 'stale');
+		} finally { await close(service); }
+	});
+
+	await test('notes reject stale writers and rollback relative to a supplied checkpoint', async () => {
+		const root = fs.mkdtempSync(path.join(os.tmpdir(), 'ava-checkpoint-'));
+		const filePath = path.join(root, 'notes.jsonl');
+		const checkpointPath = path.join(root, 'checkpoint.json');
+		try {
+			const a = createNotesServer({filePath});
+			const b = createNotesServer({filePath});
+			const entry = a.store.append('note', {text: 'first'});
+			assert.throws(() => b.store.append('note', {text: 'stale'}), /changed externally/);
+			fs.writeFileSync(checkpointPath, JSON.stringify({serial: entry.serial, hash: entry.hash}));
+			assert.strictEqual(createNotesServer({filePath, checkpointPath}).store.list().length, 1);
+			fs.writeFileSync(filePath, '');
+			assert.throws(() => createNotesServer({filePath, checkpointPath}), /checkpoint mismatch/);
+		} finally { fs.rmSync(root, {recursive: true, force: true}); }
+	});
+
+	console.log('\n7 focused tests completed');
 }
 
 main().catch(error => {
