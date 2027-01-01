@@ -6,7 +6,7 @@ import unittest
 import urllib.request
 from pathlib import Path
 from http.server import ThreadingHTTPServer
-from server import Store, handler
+from server import Store, handler, normalize_windows_snapshot, JS
 
 class InterconnectTests(unittest.TestCase):
     def setUp(self):
@@ -55,6 +55,48 @@ class InterconnectTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.store.append("01610-0001", "kugel_update", "manual", "user_input", {"patch":{"__proto__":{}}})
         self.assertEqual(self.store.verify()["count"], 4)
+
+    def test_windows_missing_values_are_unknown(self):
+        for raw in (None, {}, {"defender": 0, "firewall": []},
+                    {"defender": "false", "firewall": [{"Name": "Public"}]}):
+            data, state = normalize_windows_snapshot(raw)
+            self.assertEqual(state, "unknown")
+            self.assertIsNone(data["defender"])
+            self.assertIsNone(data["firewall"])
+
+    def test_windows_explicit_false_is_measured(self):
+        profiles = [{"Name": "Public", "Enabled": False}]
+        data, state = normalize_windows_snapshot({"defender": False, "firewall": profiles})
+        self.assertEqual(state, "measured")
+        self.assertIs(data["defender"], False)
+        self.assertEqual(data["firewall"], profiles)
+        data, state = normalize_windows_snapshot({"defender": None, "firewall": profiles})
+        self.assertEqual(state, "unknown")
+        self.assertEqual(data["firewall"], profiles)
+
+    def test_dashboard_independent_refresh_registered(self):
+        # Source-level check; actual browser timing requires a browser test.
+        self.assertIn("setInterval(render,5000)", JS)
+        self.assertIn("setInterval(refresh,15000)", JS)
+        self.assertIn("Number.isFinite(age)", JS)
+
+    def test_health_integrity_failure_http_503(self):
+        self.store.append("A", "note", "manual", "user", {"text": "original"})
+        with sqlite3.connect(self.store.path) as db:
+            db.execute("UPDATE events SET payload='{}' WHERE id=1")
+        http = ThreadingHTTPServer(("127.0.0.1", 0), handler(self.store, "evidence"))
+        th = threading.Thread(target=http.serve_forever, daemon=True)
+        th.start()
+        try:
+            with self.assertRaises(urllib.error.HTTPError) as error:
+                urllib.request.urlopen("http://127.0.0.1:" + str(http.server_port) + "/health", timeout=3)
+            self.assertEqual(error.exception.code, 503)
+            with error.exception as response:
+                self.assertFalse(json.load(response)["integrity"]["valid"])
+        finally:
+            http.shutdown()
+            http.server_close()
+            th.join()
 
     def test_http_and_sse(self):
         http = ThreadingHTTPServer(("127.0.0.1",0),handler(self.store,"dashboard"))
