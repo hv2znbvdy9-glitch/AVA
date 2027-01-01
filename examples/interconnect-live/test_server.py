@@ -4,6 +4,7 @@ import tempfile
 import threading
 import unittest
 import urllib.request
+from contextlib import closing
 from pathlib import Path
 from http.server import ThreadingHTTPServer
 from server import Store, handler, normalize_windows_snapshot, JS
@@ -23,7 +24,7 @@ class InterconnectTests(unittest.TestCase):
         self.assertEqual(other.verify()["count"], 3)
     def test_tampering_stops_writes(self):
         self.store.append("A", "note", "manual", "user", {"text":"original"})
-        with sqlite3.connect(self.store.path) as db:
+        with closing(sqlite3.connect(self.store.path)) as db, db:
             db.execute("UPDATE events SET payload='{}' WHERE id=1")
         self.assertFalse(self.store.verify()["valid"])
         with self.assertRaises(RuntimeError):
@@ -82,7 +83,7 @@ class InterconnectTests(unittest.TestCase):
 
     def test_health_integrity_failure_http_503(self):
         self.store.append("A", "note", "manual", "user", {"text": "original"})
-        with sqlite3.connect(self.store.path) as db:
+        with closing(sqlite3.connect(self.store.path)) as db, db:
             db.execute("UPDATE events SET payload='{}' WHERE id=1")
         http = ThreadingHTTPServer(("127.0.0.1", 0), handler(self.store, "evidence"))
         th = threading.Thread(target=http.serve_forever, daemon=True)
