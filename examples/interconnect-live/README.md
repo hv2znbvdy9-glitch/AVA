@@ -63,3 +63,14 @@ are committed together as a single hash-chained event. The registry is rebuilt
 from SQLite after restart, and connected dashboards refresh through SSE. Manual
 patches are descriptive user input, not verified execution or security status.
 No WebSocket or Socket.IO dependency is required.
+
+## Evidence freshness and health
+
+The dashboard recomputes age every five seconds and independently requests its
+cached state every fifteen seconds, even without SSE events. This is not a new
+Windows or GitHub measurement. Windows data is unknown if either measurement is
+missing or malformed; an explicitly measured false remains false. Invalid hash
+history returns HTTP 503 at /health. The watchdog does not follow redirects and
+never restarts services or executes commands. These corrections do not provide
+production hosting, external AI adapters, full workflow inventory or trusted
+external checkpoints. A successful CI run is still required before acceptance.
